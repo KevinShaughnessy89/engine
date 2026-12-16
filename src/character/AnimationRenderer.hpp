@@ -4,7 +4,7 @@
 #include "core/Core.hpp"
 #include "entt-main/src/entt/entt.hpp"
 
-struct AnimationBlendState;
+struct AnimationState;
 struct AnimationRegistry {
     std::vector<AnimationClip> clips;
     std::unordered_map<std::string, int> nameToID;
@@ -18,6 +18,6 @@ extern int MAX_ANIMATED_ENTITIES;
 extern std::unordered_map<std::string, AnimationRegistry> registry;
 
 void updateAnimationState(float deltaTime, GLuint ssbo);
-void startClipTransition(AnimationBlendState& blendState, int nextClipID, float blendDuration);
+void startClipTransition(AnimationState& animationState, int nextClipID);
 
 }  // namespace AnimationRenderer

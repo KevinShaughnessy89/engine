@@ -17,9 +17,10 @@ struct KinematicBody {
     glm::quat orientation{1.0f, 0.0f, 0.0f, 0.0f};
     float yaw = 0.0f;  // facing, independent of ViewState.yaw -- a body only turns, it doesn't
                        // pitch; written by MovementController::setYaw in FIXED mode only
-    glm::vec3 deltaPos{0.0f};     // per-frame requested movement; written by MovementController,
-                                  // consumed and reset by KinematicController::update
-    MovementDirection movementDirection = MovementDirection::NONE;  // set by MovementController's
+    glm::vec3 deltaPos{0.0f};  // per-frame requested movement; written by MovementController,
+                               // consumed and reset by KinematicController::update
+    MovementDirection movementDirection =
+        MovementDirection::NONE;  // set by MovementController's
                                   // move* functions, selects Walk/Run clip direction; consumed
                                   // and reset by CharacterController::update
     MovementState movementState = MovementState::RUN;
@@ -28,6 +29,10 @@ struct KinematicBody {
     float verticalVelocity = 0.0f;
     bool isGrounded = false;
     bool wasGrounded = false;
+    bool leftFootContact = false;
+    bool rightFootContact = false;
+    bool leftFootContactPrevious = false;
+    bool rightFootContactPrevious = false;
     float groundClearance = 0.0f;  // minimum clearance needed to clear steep slopes without
                                    // losing grounding
 

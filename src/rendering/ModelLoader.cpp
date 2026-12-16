@@ -112,7 +112,7 @@ void ModelLoader::create(const std::string& name, ModelData& data) {
         return;
     }
 
-    PrintScene(scene, true);
+    // PrintScene(scene, true);
 
     embeddedTextures.clear();
     if (scene->HasTextures()) {

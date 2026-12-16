@@ -14,4 +14,5 @@ struct CharacterController {
     void createNewCharacter(const std::string& name);
     void init();
     void update(float deltaTime);
+    void checkFootStep();
 };

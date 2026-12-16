@@ -3,6 +3,7 @@
 #include "components/physics/KinematicBody.hpp"
 #include "components/rendering/AnimationState.hpp"
 #include "components/rendering/CameraState.hpp"
+#include "components/rendering/SkeletonComponent.hpp"
 #include "core/Core.hpp"
 #include "rendering/CameraController.hpp"
 #include "rendering/ModelLoader.hpp"
@@ -20,19 +21,26 @@ constexpr float baseWalkSpeed = 4000.0f;
 void CharacterController::update(float deltaTime) {
     auto [body, animationState] = Registry.get<KinematicBody, AnimationState>(activeCharacter);
 
+    const int idleID = animationState.nameToID["Idle"];
+    int nextClipID = idleID;
+
     if (body.isGrounded && body.movementDirection != MovementDirection::NONE) {
         bool forward = body.movementDirection == MovementDirection::FORWARD;
         std::string clipName = body.movementState == MovementState::RUN
-                                    ? (forward ? "Run-Forwards" : "Run-Backwards")
-                                    : (forward ? "Walk-Forwards" : "Walk-Backwards");
-        animationState.clipID = animationState.nameToID[clipName];
-        animationState.looping = true;
+                                   ? (forward ? "Run-Forwards" : "Run-Backwards")
+                                   : (forward ? "Walk-Forwards" : "Walk-Backwards");
+        nextClipID = animationState.nameToID[clipName];
         animationState.playbackSpeed = body.speed / baseWalkSpeed;
     } else {
-        animationState.clipID = animationState.nameToID["Idle"];
-        animationState.looping = true;
         animationState.playbackSpeed = 1.0f;
     }
+
+    // Locomotion swaps share a stride and phase-match, so they need far less crossfade than
+    // easing in or out of Idle, where the whole body pose changes.
+    animationState.blendDurationRequest =
+        (animationState.clipID == idleID || nextClipID == idleID) ? 0.2f : 0.08f;
+    animationState.clipID = nextClipID;
+    animationState.looping = true;
     body.movementDirection = MovementDirection::NONE;
 }
 

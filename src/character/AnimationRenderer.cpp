@@ -19,24 +19,15 @@ std::unordered_map<std::string, AnimationRegistry> registry;
 
 namespace {
 
-struct AnimationBlendState {
-    int fromClipID = -1;
-    float fromTime = 0.0f;
-    int toClipID = -1;
-    float toTime = 0.0f;
-    float blendElapsed = 0.0f;
-    float blendDuration = 0.15f;
-    bool isBlending = false;
-};
+bool isValidClip(const std::vector<AnimationClip>& clips, int clipID) {
+    return clipID >= 0 && clipID < (int)clips.size();
+}
 
-void startClipTransition(AnimationBlendState& blendState, int nextClipID, float blendDuration) {
-    blendState.fromClipID = blendState.toClipID != -1 ? blendState.toClipID : blendState.fromClipID;
-    blendState.fromTime = blendState.toTime;
-    blendState.toClipID = nextClipID;
-    blendState.toTime = 0.0f;
-    blendState.blendElapsed = 0.0f;
-    blendState.blendDuration = blendDuration;
-    blendState.isBlending = true;
+// Smoothstep so the crossfade eases in and out instead of changing pose velocity abruptly.
+float blendFactor(const AnimationState& animationState) {
+    if (!animationState.isBlending || animationState.blendDuration <= 0.0f) return 1.0f;
+    return glm::smoothstep(0.0f, 1.0f,
+                           animationState.blendElapsed / animationState.blendDuration);
 }
 
 glm::vec3 interpolatePosition(const std::vector<Vec3Key>& keys, float time) {
@@ -120,40 +111,73 @@ glm::mat4 sampleChannel(const AnimationChannel& channel, float time) {
     return T * R * S;
 }
 
-glm::mat4 sampleBlendedChannels(const AnimationBlendState& blendState,
-                                const std::vector<AnimationClip>& clips, const std::string& boneName,
+glm::mat4 sampleBlendedChannels(const AnimationState& animationState, const std::string& boneName,
                                 const glm::mat4& localBindTransform) {
+    const std::vector<AnimationClip>& clips = animationState.clips;
     auto channelFor = [&](int clipID) -> const AnimationChannel* {
-        if (clipID < 0 || clipID >= (int)clips.size()) return nullptr;
+        if (!isValidClip(clips, clipID)) return nullptr;
         auto channelIt = clips[clipID].channels.find(boneName);
         return channelIt != clips[clipID].channels.end() ? &channelIt->second : nullptr;
     };
 
-    const AnimationChannel* from = channelFor(blendState.fromClipID);
-    const AnimationChannel* to = channelFor(blendState.toClipID);
+    const AnimationChannel* to = channelFor(animationState.activeClipID);
+    if (!animationState.isBlending)
+        return to ? sampleChannel(*to, animationState.currentTime) : localBindTransform;
+
+    const AnimationChannel* from = channelFor(animationState.fromClipID);
     if (!from && !to) return localBindTransform;
-    if (!from) return sampleChannel(*to, blendState.toTime);
-    if (!to) return sampleChannel(*from, blendState.fromTime);
+    if (!from) return sampleChannel(*to, animationState.currentTime);
+    if (!to) return sampleChannel(*from, animationState.fromTime);
 
-    float factor = blendState.blendDuration > 0.0f
-                       ? glm::clamp(blendState.blendElapsed / blendState.blendDuration, 0.0f, 1.0f)
-                       : 1.0f;
+    const float fromTime = animationState.fromTime;
+    const float toTime = animationState.currentTime;
+    const float factor = blendFactor(animationState);
 
-    glm::vec3 position = glm::mix(interpolatePosition(from->positionKeys, blendState.fromTime),
-                                  interpolatePosition(to->positionKeys, blendState.toTime), factor);
-    glm::quat rotation = glm::slerp(interpolateRotation(from->rotationKeys, blendState.fromTime),
-                                    interpolateRotation(to->rotationKeys, blendState.toTime), factor);
-    glm::vec3 scale = glm::mix(interpolateScale(from->scaleKeys, blendState.fromTime),
-                               interpolateScale(to->scaleKeys, blendState.toTime), factor);
+    glm::vec3 position = glm::mix(interpolatePosition(from->positionKeys, fromTime),
+                                  interpolatePosition(to->positionKeys, toTime), factor);
+    glm::quat rotation = glm::slerp(interpolateRotation(from->rotationKeys, fromTime),
+                                    interpolateRotation(to->rotationKeys, toTime), factor);
+    glm::vec3 scale = glm::mix(interpolateScale(from->scaleKeys, fromTime),
+                               interpolateScale(to->scaleKeys, toTime), factor);
 
     return glm::translate(glm::mat4(1.0f), position) * glm::mat4_cast(rotation) *
            glm::scale(glm::mat4(1.0f), scale);
 }
 
-void computeSkinMatrices(SkeletonComponent& skeleton, const AnimationClip& clip,
-                         const AnimationState& animationState, float rawTime,
-                         std::span<glm::mat4> skinMatrices, const glm::mat4& modelMatrix,
-                         bool isGrounded, float horizontalSpeed) {
+// Root motion is derived per clip and then blended, since the delta of a crossfaded root
+// translation would be contaminated by the crossfade itself rather than by the clip's own motion.
+glm::vec3 sampleRootTranslation(const AnimationState& animationState, int clipID,
+                                const std::string& boneName, const glm::mat4& localBindTransform,
+                                float time) {
+    if (isValidClip(animationState.clips, clipID)) {
+        const auto& channels = animationState.clips[clipID].channels;
+        auto channelIt = channels.find(boneName);
+        if (channelIt != channels.end())
+            return interpolatePosition(channelIt->second.positionKeys, time);
+    }
+    return glm::vec3(localBindTransform[3]);
+}
+
+// A wrapped clip has no meaningful key-to-key delta, so reuse the last one; a reseeding stream
+// (the frame a transition starts) emits nothing and just re-baselines.
+glm::vec3 advanceRootStream(glm::vec3 current, bool looped, bool reseed, glm::vec3& previous,
+                            glm::vec3& previousDelta) {
+    if (reseed) {
+        previous = current;
+        previousDelta = glm::vec3(0.0f);
+        return glm::vec3(0.0f);
+    }
+
+    glm::vec3 delta = looped ? previousDelta
+                             : glm::vec3(current.x - previous.x, 0.0f, current.z - previous.z);
+    previous = current;
+    previousDelta = delta;
+    return delta;
+}
+
+void computeSkinMatrices(SkeletonComponent& skeleton, const AnimationState& animationState,
+                         bool activeLooped, bool fromLooped, std::span<glm::mat4> skinMatrices,
+                         const glm::mat4& modelMatrix, bool isGrounded, float horizontalSpeed) {
     const int numBones = skeleton.bones.size();
 
     std::vector<glm::mat4>& M_anim = skeleton.animatedTransforms;
@@ -162,12 +186,7 @@ void computeSkinMatrices(SkeletonComponent& skeleton, const AnimationClip& clip,
         const BoneInfo& bone = skeleton.bones[i];
 
         // expensive, in the future map to channel indices instead of searching by name each frame
-        auto channelIt = clip.channels.find(bone.name);
-        if (channelIt != clip.channels.end()) {
-            M_anim[i] = sampleChannel(channelIt->second, animationState.currentTime);
-        } else {
-            M_anim[i] = bone.localBindTransform;
-        }
+        M_anim[i] = sampleBlendedChannels(animationState, bone.name, bone.localBindTransform);
     }
 
     // Root motion: fold the root bone's clip-space XZ translation into a world-space delta
@@ -177,24 +196,36 @@ void computeSkinMatrices(SkeletonComponent& skeleton, const AnimationClip& clip,
     // position is already owned by gravity/grounding in KinematicController.
     const int rootID = skeleton.parentBoneID;
     if (rootID != -1) {
-        glm::vec3 currentTranslation = glm::vec3(M_anim[rootID][3]);
+        const std::string& rootName = skeleton.bones[rootID].name;
+        const glm::mat4& rootBind = skeleton.bones[rootID].localBindTransform;
 
-        bool clipChanged = skeleton.previousRootClipID != animationState.clipID;
-        bool clipLooped = rawTime >= clip.duration;
-
-        if (!clipLooped) {
-            glm::vec3 delta = currentTranslation - skeleton.previousRootTranslation;
-            glm::vec3 strippedDelta = glm::vec3(delta.x, 0.0f, delta.z);
-            skeleton.pendingRootMotion += strippedDelta;
-            skeleton.previousRootDeltaPos = strippedDelta;
-        } else if (clipLooped && !clipChanged) {
-            skeleton.pendingRootMotion += skeleton.previousRootDeltaPos;
-        } else if (clipChanged) {
-            skeleton.previousRootDeltaPos = glm::vec3(0.0f);
+        // The outgoing clip's baseline is whatever the active stream held last frame, so handing
+        // it over keeps its delta continuous across the swap instead of differencing two clips.
+        bool transitionStarted = skeleton.previousRootClipID != animationState.activeClipID;
+        if (transitionStarted) {
+            skeleton.previousFromRootTranslation = skeleton.previousRootTranslation;
+            skeleton.previousFromRootDeltaPos = skeleton.previousRootDeltaPos;
         }
 
-        skeleton.previousRootTranslation = currentTranslation;
-        skeleton.previousRootClipID = animationState.clipID;
+        glm::vec3 activeTranslation = sampleRootTranslation(
+            animationState, animationState.activeClipID, rootName, rootBind,
+            animationState.currentTime);
+        glm::vec3 delta =
+            advanceRootStream(activeTranslation, activeLooped, transitionStarted,
+                              skeleton.previousRootTranslation, skeleton.previousRootDeltaPos);
+
+        if (animationState.isBlending) {
+            glm::vec3 fromTranslation =
+                sampleRootTranslation(animationState, animationState.fromClipID, rootName, rootBind,
+                                      animationState.fromTime);
+            glm::vec3 fromDelta = advanceRootStream(fromTranslation, fromLooped, false,
+                                                    skeleton.previousFromRootTranslation,
+                                                    skeleton.previousFromRootDeltaPos);
+            delta = glm::mix(fromDelta, delta, blendFactor(animationState));
+        }
+
+        skeleton.pendingRootMotion += delta;
+        skeleton.previousRootClipID = animationState.activeClipID;
 
         // Zero only the horizontal translation so it isn't baked into the skin a second time.
         M_anim[rootID][3].x = 0.0f;
@@ -229,6 +260,37 @@ void computeSkinMatrices(SkeletonComponent& skeleton, const AnimationClip& clip,
 
 namespace AnimationRenderer {
 
+void startClipTransition(AnimationState& animationState, int nextClipID) {
+    const std::vector<AnimationClip>& clips = animationState.clips;
+    if (!isValidClip(clips, nextClipID)) return;
+
+    const int previousClipID = animationState.activeClipID;
+    const float previousTime = animationState.currentTime;
+
+    animationState.activeClipID = nextClipID;
+    animationState.blendDuration = animationState.blendDurationRequest;
+
+    // Nothing to crossfade from on the very first clip, so start it cold at its own frame zero.
+    if (!isValidClip(clips, previousClipID) || animationState.blendDuration <= 0.0f) {
+        animationState.fromClipID = -1;
+        animationState.isBlending = false;
+        animationState.currentTime = 0.0f;
+        return;
+    }
+
+    animationState.fromClipID = previousClipID;
+    animationState.fromTime = previousTime;
+    animationState.blendElapsed = 0.0f;
+    animationState.isBlending = true;
+
+    // Enter the new clip at the same normalized phase, so a planted foot stays planted across a
+    // locomotion swap instead of crossfading into the opposite stride.
+    const float previousDuration = clips[previousClipID].duration;
+    animationState.currentTime =
+        previousDuration > 0.0f ? previousTime / previousDuration * clips[nextClipID].duration
+                                : 0.0f;
+}
+
 void updateAnimationState(float deltaTime, GLuint ssbo) {
     auto view = Registry.view<AnimationState, SkeletonComponent>();
 
@@ -241,11 +303,26 @@ void updateAnimationState(float deltaTime, GLuint ssbo) {
         auto& animationState = view.get<AnimationState>(entity);
         auto& skeleton = view.get<SkeletonComponent>(entity);
 
-        std::vector<glm::mat4> skinMatrices(skeleton.bones.size());
+        // The controller writes clipID as a request; a change means crossfade, not a snap.
+        if (animationState.clipID != animationState.activeClipID)
+            startClipTransition(animationState, animationState.clipID);
+        if (!isValidClip(animationState.clips, animationState.activeClipID)) continue;
 
-        const AnimationClip& animationClip = animationState.clips[animationState.clipID];
-        float rawTime = animationState.currentTime + deltaTime * animationState.playbackSpeed;
-        animationState.currentTime = fmod(rawTime, animationClip.duration);
+        const float step = deltaTime * animationState.playbackSpeed;
+        const AnimationClip& activeClip = animationState.clips[animationState.activeClipID];
+        float rawTime = animationState.currentTime + step;
+        animationState.currentTime = fmod(rawTime, activeClip.duration);
+        bool activeLooped = rawTime >= activeClip.duration;
+
+        // The outgoing clip has to keep playing at the same rate, or its half of the crossfade
+        // freezes mid-stride and trades the pop for a stutter.
+        bool fromLooped = false;
+        if (animationState.isBlending) {
+            const AnimationClip& fromClip = animationState.clips[animationState.fromClipID];
+            float rawFromTime = animationState.fromTime + step;
+            animationState.fromTime = fmod(rawFromTime, fromClip.duration);
+            fromLooped = rawFromTime >= fromClip.duration;
+        }
 
         animationState.skinSlot = entityIndex;
 
@@ -262,8 +339,18 @@ void updateAnimationState(float deltaTime, GLuint ssbo) {
             horizontalSpeed = glm::length(glm::vec2(body->velocity.x, body->velocity.z));
         }
 
-        computeSkinMatrices(skeleton, animationClip, animationState, rawTime, skinMatricesSpan,
-                           modelMatrix, isGrounded, horizontalSpeed);
+        computeSkinMatrices(skeleton, animationState, activeLooped, fromLooped, skinMatricesSpan,
+                            modelMatrix, isGrounded, horizontalSpeed);
+
+        // Advanced after sampling so the first blended frame lands at factor 0, matching the pose
+        // the previous frame already rendered.
+        if (animationState.isBlending) {
+            animationState.blendElapsed += deltaTime;
+            if (animationState.blendElapsed >= animationState.blendDuration) {
+                animationState.isBlending = false;
+                animationState.fromClipID = -1;
+            }
+        }
 
         entityIndex++;
     }

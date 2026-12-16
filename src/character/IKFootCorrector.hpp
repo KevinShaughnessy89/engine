@@ -2,16 +2,30 @@
 #include <span>
 
 #include "character/AnimationModelLoader.hpp"
+#include "character/CCDSolverIK.hpp"
 #include "core/Core.hpp"
 #include "environment/ChunkManager.hpp"
 
 namespace IKFootCorrector {
 
+using CCDSolverIK::bindGlobalTransform;
+using CCDSolverIK::hingeAngle;
+using CCDSolverIK::isInSubtree;
+using CCDSolverIK::perpendicularComponent;
+using CCDSolverIK::rotateSubtree;
+
 inline const glm::vec3 fallbackKneeForward(0.f, 0.f, 1.f);
+// Knees flex one way only; the range runs from the bind pose to a deep bend, never past straight.
+inline const float maxKneeFlexion = glm::radians(150.f);
+inline const int maxCCDIterations = 12;
+inline const float ccdTolerance = 1e-3f;
 // Speeds, in leg lengths per second, bounding the fade from a fully planted stance down to
 // penetration-only correction. Idle shifting must stay under the first, locomotion over the second.
 inline const float stationarySpeed = 0.5f;
 inline const float locomotionSpeed = 1.5f;
+// Following the ground line outright reads as a rigid seesaw, so the pelvis only takes part of it.
+inline const float pelvisRollFraction = 0.5f;
+inline const float maxPelvisRoll = glm::radians(20.f);
 
 struct LegChain {
     int hipID = -1;
@@ -21,50 +35,9 @@ struct LegChain {
     float shinLength = 0.f;
     float ankleHeight = 0.f;
     glm::vec3 localHingeAxis{0.f};
+    float kneeMinAngle = 0.f;
+    float kneeMaxAngle = 0.f;
 };
-
-inline glm::vec3 perpendicularComponent(const glm::vec3& v, const glm::vec3& unitAxis) {
-    return v - glm::dot(v, unitAxis) * unitAxis;
-}
-
-inline glm::vec3 anyPerpendicular(const glm::vec3& unitAxis) {
-    glm::vec3 seed =
-        std::abs(unitAxis.x) < 0.9f ? glm::vec3(1.f, 0.f, 0.f) : glm::vec3(0.f, 1.f, 0.f);
-    return glm::normalize(glm::cross(unitAxis, seed));
-}
-
-inline bool isInSubtree(const std::vector<BoneInfo>& bones, int boneID, int ancestorID) {
-    for (int id = boneID; id != -1; id = bones[id].parentID) {
-        if (id == ancestorID) return true;
-    }
-    return false;
-}
-
-inline void rotateSubtree(std::span<glm::mat4> skinMatrices, const std::vector<BoneInfo>& bones,
-                          int rootBoneID, const glm::mat3& rotation, const glm::vec3& pivot) {
-    for (int i = 0; i < (int)bones.size(); i++) {
-        if (!isInSubtree(bones, i, rootBoneID)) continue;
-        glm::mat4& bone = skinMatrices[i];
-        glm::vec3 pivotOffset = glm::vec3(bone[3]) - pivot;
-        bone = glm::mat4(rotation * glm::mat3(bone));
-        bone[3] = glm::vec4(pivot + rotation * pivotOffset, 1.f);
-    }
-}
-
-inline glm::mat3 orthonormalBasis(const glm::vec3& primary, const glm::vec3& secondary) {
-    glm::vec3 x = glm::normalize(primary);
-    glm::vec3 y = perpendicularComponent(secondary, x);
-    y = glm::length(y) > 1e-5f ? glm::normalize(y) : anyPerpendicular(x);
-    return glm::mat3(x, y, glm::cross(x, y));
-}
-
-inline glm::mat4 bindGlobalTransform(const std::vector<BoneInfo>& bones, int boneID) {
-    glm::mat4 transform(1.f);
-    for (int id = boneID; id != -1; id = bones[id].parentID) {
-        transform = bones[id].localBindTransform * transform;
-    }
-    return transform;
-}
 
 inline int firstChildBone(const std::vector<BoneInfo>& bones, int parentID) {
     for (int i = 0; i < (int)bones.size(); i++) {
@@ -154,54 +127,48 @@ inline LegChain buildLegChain(const std::vector<BoneInfo>& bones,
     leg.ankleHeight = bindAnkleHeight(bones, footID);
     leg.localHingeAxis =
         localKneeHingeAxis(bones, kneeID, footID, bindKneeForwardDirection(bones, hipID, footID));
+
+    // Positive rotation about that axis swings the shin forward, so flexion runs negative and the
+    // bind pose is the straight end of the range. Measuring from bind keeps Mixamo's hyperextended
+    // T-pose knee from reading as a legal position to bend back into.
+    glm::mat4 bindKnee = bindGlobalTransform(bones, kneeID);
+    glm::vec3 bindKneePos = glm::vec3(bindKnee[3]);
+    glm::vec3 bindHipPos = glm::vec3(bindGlobalTransform(bones, hipID)[3]);
+    glm::vec3 bindFootPos = glm::vec3(bindGlobalTransform(bones, footID)[3]);
+    glm::vec3 bindAxis = glm::normalize(glm::mat3(bindKnee) * leg.localHingeAxis);
+    float bindAngle = hingeAngle(bindKneePos - bindHipPos, bindFootPos - bindKneePos, bindAxis);
+    leg.kneeMinAngle = bindAngle - maxKneeFlexion;
+    leg.kneeMaxAngle = bindAngle;
     return leg;
 }
 
+// Hip as a free ball joint, knee as a hinge that cannot pass the bind pose, ankle as the effector.
+// The toe is not in the chain yet -- foot roll still comes from alignFootToNormal below.
 inline void solveLeg(std::span<glm::mat4> skinMatrices, const std::vector<BoneInfo>& bones,
                      const LegChain& leg, const glm::vec3& target) {
     if (leg.thighLength < 1e-5f || leg.shinLength < 1e-5f) return;
 
+    // CCD walks toward whatever it is given, so an out-of-reach target would just straighten the
+    // leg and leave the pelvis clamp with nothing to push against.
     glm::vec3 hipPos = glm::vec3(skinMatrices[leg.hipID][3]);
-    glm::vec3 kneePos = glm::vec3(skinMatrices[leg.kneeID][3]);
-
     glm::vec3 toTarget = target - hipPos;
     float rawDistance = glm::length(toTarget);
     glm::vec3 targetDir = rawDistance > 1e-5f ? toTarget / rawDistance : glm::vec3(0.f, -1.f, 0.f);
-
     float minReach = std::abs(leg.thighLength - leg.shinLength) + 1e-4f;
     float maxReach = glm::max(leg.thighLength + leg.shinLength - 1e-3f, minReach);
-    float targetDist = glm::clamp(rawDistance, minReach, maxReach);
-    glm::vec3 reachableTarget = hipPos + targetDir * targetDist;
+    glm::vec3 reachableTarget = hipPos + targetDir * glm::clamp(rawDistance, minReach, maxReach);
 
-    float cosHipAngle = (leg.thighLength * leg.thighLength + targetDist * targetDist -
-                         leg.shinLength * leg.shinLength) /
-                        (2.f * leg.thighLength * targetDist);
-    float hipAngle = std::acos(glm::clamp(cosHipAngle, -1.f, 1.f));
+    CCDSolverIK::Chain chain;
+    chain.effectorID = leg.footID;
+    chain.joints.push_back({.boneID = leg.hipID});
+    chain.joints.push_back({.boneID = leg.kneeID,
+                            .isHinge = true,
+                            .localHingeAxis = leg.localHingeAxis,
+                            .minAngle = leg.kneeMinAngle,
+                            .maxAngle = leg.kneeMaxAngle});
 
-    glm::vec3 hinge = glm::normalize(glm::mat3(skinMatrices[leg.kneeID]) * leg.localHingeAxis);
-    glm::vec3 pole = glm::cross(hinge, targetDir);
-    float poleLength = glm::length(pole);
-    if (poleLength < 1e-4f) return;
-    pole /= poleLength;
-
-    glm::vec3 newThighDir = std::cos(hipAngle) * targetDir + std::sin(hipAngle) * pole;
-    glm::vec3 newKneePos = hipPos + leg.thighLength * newThighDir;
-    glm::vec3 newShinDir = glm::normalize(reachableTarget - newKneePos);
-
-    glm::vec3 bendNormal = glm::normalize(glm::cross(targetDir, pole));
-    glm::vec3 oldThighDir = glm::normalize(kneePos - hipPos);
-    glm::mat3 hipRotation = orthonormalBasis(newThighDir, bendNormal) *
-                            glm::transpose(orthonormalBasis(oldThighDir, hinge));
-    rotateSubtree(skinMatrices, bones, leg.hipID, hipRotation, hipPos);
-
-    glm::vec3 hingeAfterHip =
-        glm::normalize(glm::mat3(skinMatrices[leg.kneeID]) * leg.localHingeAxis);
-    glm::vec3 shinDirAfterHip = glm::normalize(glm::vec3(skinMatrices[leg.footID][3]) -
-                                               glm::vec3(skinMatrices[leg.kneeID][3]));
-    float kneeAngle = std::atan2(glm::dot(glm::cross(shinDirAfterHip, newShinDir), hingeAfterHip),
-                                 glm::dot(shinDirAfterHip, newShinDir));
-    rotateSubtree(skinMatrices, bones, leg.kneeID,
-                  glm::mat3(glm::rotate(glm::mat4(1.f), kneeAngle, hingeAfterHip)), newKneePos);
+    CCDSolverIK::solve(skinMatrices, bones, chain, reachableTarget, maxCCDIterations,
+                       ccdTolerance * (leg.thighLength + leg.shinLength));
 }
 
 inline void alignFootToNormal(std::span<glm::mat4> skinMatrices, const std::vector<BoneInfo>& bones,
@@ -216,6 +183,53 @@ inline void alignFootToNormal(std::span<glm::mat4> skinMatrices, const std::vect
 
     glm::mat3 tilt = glm::mat3(glm::rotate(glm::mat4(1.f), slope, axis / axisLength));
     rotateSubtree(skinMatrices, bones, footID, tilt, glm::vec3(skinMatrices[footID][3]));
+}
+
+// Tilts the whole rig about the axis through the hips so the pelvis follows the ground rather than
+// staying level. The legs then solve back to their targets, so what survives is the tilt of
+// everything above the hips -- the slope adaptation the legs were otherwise paying for alone.
+// The tilt is sampled laterally from the pelvis, not taken from the feet: mid-stride the feet are
+// separated fore-aft and swing legs are airborne, so either would rock the pelvis once per step.
+inline void applyPelvisRoll(std::span<glm::mat4> skinMatrices, const std::vector<BoneInfo>& bones,
+                            int leftHipID, int rightHipID, const glm::mat4& modelMatrix,
+                            float weight) {
+    int pelvisID = bones[leftHipID].parentID;
+    if (pelvisID == -1 || weight <= 0.f) return;
+
+    glm::vec3 hipLine =
+        glm::vec3(skinMatrices[rightHipID][3]) - glm::vec3(skinMatrices[leftHipID][3]);
+    float hipWidth = glm::length(hipLine);
+    if (hipWidth < 1e-5f) return;
+    hipLine /= hipWidth;
+
+    // Horizontal and perpendicular to the hip line -- the character's own forward, without needing
+    // to know which way the rig faces.
+    glm::vec3 rollAxis = glm::cross(hipLine, glm::vec3(0.f, 1.f, 0.f));
+    if (glm::length(rollAxis) < 1e-5f) return;
+    rollAxis = glm::normalize(rollAxis);
+
+    glm::vec3 lateralWorld = glm::mat3(modelMatrix) * hipLine;
+    lateralWorld.y = 0.f;
+    if (glm::length(lateralWorld) < 1e-5f) return;
+    lateralWorld = glm::normalize(lateralWorld);
+
+    glm::vec3 pelvisLocal = glm::vec3(skinMatrices[pelvisID][3]);
+    glm::vec3 pelvisWorld = glm::vec3(modelMatrix * glm::vec4(pelvisLocal, 1.f));
+    float halfWidth = 0.5f * hipWidth * glm::length(glm::vec3(modelMatrix[0]));
+    glm::vec3 leftSample = pelvisWorld - halfWidth * lateralWorld;
+    glm::vec3 rightSample = pelvisWorld + halfWidth * lateralWorld;
+
+    float leftHeight = 0.f;
+    float rightHeight = 0.f;
+    if (!Chunks.sampleBakedHeight(leftSample.x, leftSample.z, leftHeight)) return;
+    if (!Chunks.sampleBakedHeight(rightSample.x, rightSample.z, rightHeight)) return;
+
+    // Added on top of the clip's own pelvis motion rather than replacing it, so a run keeps its roll.
+    float groundAngle = std::atan2(rightHeight - leftHeight, 2.f * halfWidth);
+    float angle =
+        glm::clamp(weight * pelvisRollFraction * groundAngle, -maxPelvisRoll, maxPelvisRoll);
+    rotateSubtree(skinMatrices, bones, pelvisID,
+                  glm::mat3(glm::rotate(glm::mat4(1.f), angle, rollAxis)), pelvisLocal);
 }
 
 inline void IKFootCorrect(std::span<glm::mat4> skinMatrices, const std::vector<BoneInfo>& bones,
@@ -294,9 +308,16 @@ inline void IKFootCorrect(std::span<glm::mat4> skinMatrices, const std::vector<B
     glm::vec3 leftTargetLocal = glm::vec3(invModel * glm::vec4(leftTargetWorld, 1.f));
     glm::vec3 rightTargetLocal = glm::vec3(invModel * glm::vec4(rightTargetWorld, 1.f));
 
+    // Roll before measuring the drop -- tilting about the hips moves both feet, so the offset has
+    // to be read from where they actually end up.
+    applyPelvisRoll(skinMatrices, bones, leftHipIdx, rightHipIdx, modelMatrix,
+                    glm::max(leftWeight, rightWeight));
+
+    // Local space from here down: targets, hips and the offset share the skin's own units, so a
+    // scaled model can't shift the pelvis by a world-space distance.
+    float leftOffset = leftTargetLocal.y - skinMatrices[leftFootIdx][3].y;
+    float rightOffset = rightTargetLocal.y - skinMatrices[rightFootIdx][3].y;
     // The pelvis absorbs the shallowest correction; the legs bend off whatever difference is left.
-    float leftOffset = leftWeight * leftPenetration;
-    float rightOffset = rightWeight * rightPenetration;
     float pelvisOffset = leftWeight > 0.f && rightWeight > 0.f
                              ? std::min(leftOffset, rightOffset)
                              : (leftWeight > 0.f ? leftOffset : rightOffset);

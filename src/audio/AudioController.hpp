@@ -1,5 +1,6 @@
 #pragma once
 
+#include "entt-main/src/entt/entt.hpp"
 #include "fmod/api/core/inc/fmod.hpp"
 
 namespace AudioController {
@@ -15,6 +16,7 @@ struct Sound {
 };
 
 inline std::unordered_map<std::string, Sound> soundMap;
+inline entt::dispatcher audioEvents;
 inline FMOD::System* system;
 
 void init();
