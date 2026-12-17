@@ -302,7 +302,6 @@ void ChunkModel::render(ShaderProgram* shader, GLuint firstFreeTextureId, bool i
 
     shader->setFloat("chunkWorldSize", static_cast<float>(TerrainConfig::gridSize));
     shader->setFloat("worldTexelSize", normalMapBuffer.texelSize);
-    shader->setFloat("lod2Stride", static_cast<float>(TerrainConfig::lod2Stride));
     shader->setFloat("normalMapBufferSize", static_cast<float>(normalMapBuffer.bufferSize));
     // Unconditional (not gated behind bindTextures) -- the gbuffer/SSAO pass calls render() with
     // bindTextures=false to skip chunkModel's other material samplers, but still needs this one.

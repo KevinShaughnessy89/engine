@@ -7,6 +7,7 @@
 #include "core/PrecompiledHeader.hpp"
 #include "environment/ChunkManager.hpp"
 #include "environment/TerrainConfig.hpp"
+#include "rendering/DebugState.hpp"
 #include "rendering/CameraController.hpp"
 #include "rendering/ChunkModel.hpp"
 #include "rendering/Renderer.hpp"
@@ -88,6 +89,7 @@ void render(ShaderProgram* shader, Renderer& renderer) {
     shader->setFloat("maxDistance", maxDistance);
     shader->setFloat("densityFalloff", densityFalloff);
     shader->setVec2("handover", handoverStart, handoverEnd);
+    shader->setFloat("seaLevel", DebugState::showWater ? DebugState::seaLevel : -1.0e9f);
 
     glBindVertexArray(emptyVertexArray());
     shader->setBool("isFarField", false);

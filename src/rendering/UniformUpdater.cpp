@@ -92,7 +92,9 @@ void updateUniforms(ShaderProgram* shader, entt::entity entity) {
             updateUniform(UniformData(UniformName::SunPosition, sunState.position), shader);
         }
         if (name == toCString(UniformName::LightColor)) {
-            updateUniform(UniformData(UniformName::LightColor, sunState.sunColor), shader);
+            updateUniform(UniformData(UniformName::LightColor,
+                                      sunState.sunColor * sunState.lightStrength),
+                          shader);
         }
         if (name == toCString(UniformName::SunColor)) {
             updateUniform(UniformData(UniformName::SunColor, sunState.sunColor), shader);

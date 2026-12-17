@@ -18,7 +18,7 @@ uniform bool useRoughnessMap;
 uniform float roughnessFactor;
 uniform vec3 sunPosition;
 uniform vec3 viewPos;
-uniform vec3 sunColor;
+uniform vec3 lightColor;
 uniform float ambientStrength;
 uniform sampler2D ssaoBlurTexture;
 uniform float screenWidth;
@@ -64,11 +64,11 @@ void main() {
     if (isAlphaCutout) {
         // A leaf card stands in for many leaves facing different ways, but shares one normal, so a
         // reflection would light up the whole card at once. imposterModel.frag omits it too.
-        vec3 sun = sunColor * max(dot(norm, lightDir), 0.0) / PI;
+        vec3 sun = lightColor * max(dot(norm, lightDir), 0.0) / PI;
         vec3 sky = texture(irradianceMap, norm).rgb * ambientStrength * ssao;
         result = surface.albedo * (sun + sky);
     } else {
-        result = sunLight(surface, viewDir, lightDir, sunColor) +
+        result = sunLight(surface, viewDir, lightDir, lightColor) +
                  skyLight(surface, viewDir) * ambientStrength * ssao;
     }
     FragColor = vec4(result, alpha);

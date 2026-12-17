@@ -47,6 +47,51 @@ float pseudoNoise(float x, float z, float baseFreq) {
     return sum / (1.0f + 0.6f + 0.35f);  // normalize to roughly [-1, 1]
 }
 
+// Ridged Perlin octaves in metres: crests where the noise crosses zero, gullies between.
+static float ridgedDetail(float x, float z) {
+    constexpr int octaveCount = 5;
+    constexpr float meanRidge = 0.6f;  // centres each octave so the layer doesn't lift the ground
+
+    float frequency = 1.0f / DebugState::detailWavelength;
+    float height = DebugState::detailHeight;
+    float total = 0.0f;
+    for (int i = 0; i < octaveCount; i++) {
+        // The offset keeps the octaves' lattice points from lining up.
+        float noise = PerlinNoise::perlin2D(x * frequency + 37.2f * i, z * frequency + 17.9f * i);
+        float ridge = 1.0f - std::min(std::abs(noise), 1.0f);
+        total += (ridge * ridge - meanRidge) * height;
+        height *= DebugState::detailRoughness;
+        frequency *= 2.0f;
+    }
+    return total;
+}
+
+// Ridged multifractal in [0, 1]: each octave only builds where the one above has a crest.
+static float summitRidges(float x, float z) {
+    float bend = 2.0f / DebugState::summitRidgeSpacing;
+    float reach = DebugState::summitRidgeSpacing * DebugState::summitRidgeWarp;
+    float px = x + PerlinNoise::perlin2D(x * bend + 13.1f, z * bend + 71.7f) * reach;
+    float pz = z + PerlinNoise::perlin2D(x * bend + 89.2f, z * bend + 27.4f) * reach;
+
+    float frequency = 1.0f / DebugState::summitRidgeSpacing;
+    float share = 1.0f, weight = 1.0f, total = 0.0f, maxValue = 0.0f;
+    for (int i = 0; i < 4; i++) {
+        float ridge = 1.0f - std::min(std::abs(PerlinNoise::perlin2D(px * frequency, pz * frequency)),
+                                      1.0f);
+        ridge *= ridge;
+        total += ridge * weight * share;
+        maxValue += share;
+        weight = std::min(ridge * 2.0f, 1.0f);
+        share *= 0.5f;
+        frequency *= 2.0f;
+        // Turned about 37 degrees each octave so the lattices never line up.
+        float turnedX = 0.8f * px - 0.6f * pz;
+        pz = 0.6f * px + 0.8f * pz;
+        px = turnedX;
+    }
+    return total / maxValue;
+}
+
 float getHeightAt(float worldX, float worldZ) {
     float moisture = pseudoNoise(worldX, worldZ, DebugState::moistureFrequency);
     float temperature = pseudoNoise(worldX, worldZ, DebugState::temperatureFrequency);
@@ -96,20 +141,53 @@ float getHeightAt(float worldX, float worldZ) {
 
     mountain = std::copysign(std::pow(std::abs(mountain), DebugState::mountainSharpness), mountain);
 
+    // A second, much shorter warp: the one above is too broad to bend anything this small.
+    float bendFrequency = 1.0f / (0.6f * DebugState::detailWavelength);
+    float bentX = warpX + PerlinNoise::perlin2D(warpX * bendFrequency, warpZ * bendFrequency) *
+                              DebugState::detailWarp;
+    float bentZ = warpZ + PerlinNoise::perlin2D(warpX * bendFrequency + 51.3f,
+                                                warpZ * bendFrequency + 9.7f) *
+                              DebugState::detailWarp;
+
     float mountainMicro =
-        WorleyNoise::massifEnvelope(warpX, warpZ, DebugState::mountainMicroCellSize,
+        WorleyNoise::massifEnvelope(bentX, bentZ, DebugState::mountainMicroCellSize,
                                     DebugState::mountainMicroSmoothing,
                                     DebugState::mountainMicroSharpness) *
         DebugState::mountainDetailStrength;
 
     float mountainMicroRidge =
-        WorleyNoise::worleyRidge(warpX, warpZ, DebugState::mountainMicroRidgeCellSize,
+        WorleyNoise::worleyRidge(bentX, bentZ, DebugState::mountainMicroRidgeCellSize,
                                  DebugState::mountainMicroRidgeSharpness) *
         DebugState::mountainMicroRidgeStrength;
 
     mountain += mountainMicro + mountainMicroRidge;
 
-    float h = (lowland + mountain) * finalMacroAmplitude * DebugState::debugAmplitudeScale;
+    // Mountain-sized amplitude only raises the ground; on negative noise it dug kilometre pits.
+    constexpr float corner = 0.02f;  // rounds the turn at zero so valley floors don't crease
+    float relief = lowland + mountain;
+    float rise = 0.5f * (relief + std::sqrt(relief * relief + corner * corner));
+    float lowAmplitude = std::min(finalMacroAmplitude, DebugState::biomeAmplitudeSplit);
+    // Range layer: how far into the dry, hot climate corner where the mountain biomes sit.
+    float highland = (temperature - moisture) * 0.70710678f;
+    float fullAt = std::max(DebugState::fullMountains, DebugState::foothillStart + 0.01f);
+    float range = glm::smoothstep(DebugState::foothillStart, fullAt, highland);
+    float mountainAmplitude = (finalMacroAmplitude - lowAmplitude) * range;
+    float h = (relief * lowAmplitude + rise * mountainAmplitude) * DebugState::debugAmplitudeScale;
+    // The ground climbs ahead of the mountains, so a range starts with foothills.
+    h += range * DebugState::groundRise;
+
+    // Added in metres, so tall biomes don't scale it up; fades out toward the low ones.
+    float mountainness = glm::smoothstep(DebugState::mountainMaskThresholdLow,
+                                         DebugState::mountainMaskThresholdHigh,
+                                         finalMacroAmplitude) *
+                                         range;
+    if (mountainness > 0.0f) h += mountainness * ridgedDetail(bentX, bentZ);
+
+    // Crests on the mountain tops only; centred, so they cut gullies as much as they add height.
+    float summit = range * glm::smoothstep(DebugState::summitStart, DebugState::summitStart + 0.2f,
+                                          rise);
+    if (summit > 0.0f)
+        h += summit * DebugState::summitRidgeHeight * (summitRidges(warpX, warpZ) - 0.5f);
 
     if (h < EnvironmentState::globalMinHeight) EnvironmentState::globalMinHeight = h;
     if (h > EnvironmentState::globalMaxHeight) EnvironmentState::globalMaxHeight = h;

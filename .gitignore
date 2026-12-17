@@ -19,6 +19,8 @@
 !assets/environment.json
 
 /build/*
+/build-asan/
+/src/collision/QuickHull/Tests/CMakeLists.txt
 /CMakeFiles/*
 /vcpkg_installed/*
 
@@ -45,7 +47,6 @@ engine
 .ninja_deps
 .ninja_log
 CMakeCache.txt
-CMakeLists.txt
 Makefile
 build.ninja
 

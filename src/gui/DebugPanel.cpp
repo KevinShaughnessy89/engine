@@ -351,9 +351,8 @@ void DebugPanel::renderDebugPanel() {
                                      distanceLabel.c_str(), ImGuiSliderFlags_NoInput);
 
                     if (ImGui::Button("Apply")) {
-                        TerrainConfig::triangleCount = 1 << pendingTriangleExponent;
-                        TerrainConfig::renderRadius = pendingRenderRadius;
-                        Chunks.regenerateTerrain();
+                        Chunks.regenerateTerrain(1 << pendingTriangleExponent,
+                                                 pendingRenderRadius);
                     }
                     if (!Chunks.genPipeline.processingChunks.empty()) {
                         ImGui::SameLine();
@@ -361,6 +360,9 @@ void DebugPanel::renderDebugPanel() {
                                     Chunks.genPipeline.processingChunks.size());
                     }
 
+                    ImGui::Checkbox("Water", &DebugState::showWater);
+                    ImGui::SliderFloat("Sea Level", &DebugState::seaLevel, -500.0f, 500.0f, "%.0f m",
+                                       ImGuiSliderFlags_AlwaysClamp);
                     ImGui::SliderFloat("LOD 1 Distance", &TerrainConfig::lod1Distance, 0.0f,
                                        TerrainConfig::lod2Distance);
                     ImGui::SliderFloat("LOD 2 Distance", &TerrainConfig::lod2Distance,
@@ -372,50 +374,112 @@ void DebugPanel::renderDebugPanel() {
                     // DebugState.hpp) rather than being blended per-biome, so edits apply uniformly
                     // across the whole world instead of only shaping newly-streamed terrain near a
                     // particular biome.
+                    auto describe = [](const char* text) {
+                        ImGui::PushStyleColor(ImGuiCol_Text,
+                                              ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+                        ImGui::TextWrapped("%s", text);
+                        ImGui::PopStyleColor();
+                    };
                     ImGui::SeparatorText("Base Noise");
                     ImGui::InputFloat("Lowland Frequency", &DebugState::lowlandFrequency, 0.0f,
                                       0.0f, "%.7f");
+                    describe("Spacing of lowland hills. Cycles per metre: 0.0002 = 5 km.");
                     ImGui::InputFloat("Mountain Frequency", &DebugState::mountainFrequency, 0.0f,
                                       0.0f, "%.9f");
+                    describe("Spacing of mountain peaks. Cycles per metre: 0.0000001 = 10,000 km.");
                     ImGui::InputFloat("Warp Frequency", &DebugState::warpFrequency, 0.0f, 0.0f,
                                       "%.5f");
+                    describe("How often the broad distortion changes. Cycles per metre.");
                     ImGui::InputFloat("Warp Strength", &DebugState::warpStrength, 0.0f, 0.0f,
                                       "%.2f");
+                    describe("How far that distortion shifts hills and mountains, in metres.");
 
                     ImGui::SeparatorText("Biome Blend");
                     ImGui::InputFloat("Moisture Frequency", &DebugState::moistureFrequency, 0.0f,
                                       0.0f, "%.7f");
+                    describe("How often wet and dry regions alternate. Higher = smaller biomes.");
                     ImGui::InputFloat("Temperature Frequency", &DebugState::temperatureFrequency,
                                       0.0f, 0.0f, "%.7f");
+                    describe("How often hot and cold regions alternate. Higher = smaller biomes.");
                     ImGui::InputFloat("Biome Sigma", &DebugState::biomeSigma, 0.0f, 0.0f, "%.3f");
+                    describe("Width of the blend between biomes. Higher = softer borders.");
+                    ImGui::SliderFloat("Foothill Start", &DebugState::foothillStart, -0.5f, 1.0f,
+                                       "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                    describe("Where land starts rising. Lower = foothills reach further out.");
+                    ImGui::SliderFloat("Full Mountains", &DebugState::fullMountains, 0.0f, 1.4f,
+                                       "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                    describe("Where mountains reach full height. Higher = longer climb.");
+                    ImGui::SliderFloat("Ground Rise", &DebugState::groundRise, 0.0f, 3000.0f,
+                                       "%.0f m", ImGuiSliderFlags_AlwaysClamp);
+                    describe("How far the ground itself climbs into mountain country.");
 
                     ImGui::SeparatorText("Mountain Shape");
                     ImGui::InputFloat("Lowland/Mountain Split", &DebugState::biomeAmplitudeSplit,
                                       0.0f, 0.0f, "%.1f");
+                    describe("Most biome amplitude (m) that can push ground below zero.");
                     ImGui::InputFloat("Mountain Sharpness", &DebugState::mountainSharpness, 0.0f,
                                       0.0f, "%.2f");
+                    describe("Exponent on mountain noise. Higher = flatter valleys, lone peaks.");
                     ImGui::InputFloat("Mountain Mask Threshold Low",
                                       &DebugState::mountainMaskThresholdLow, 0.0f, 0.0f, "%.1f");
+                    describe("Biome amplitude (m) where ridge detail starts to appear.");
                     ImGui::InputFloat("Mountain Mask Threshold High",
                                       &DebugState::mountainMaskThresholdHigh, 0.0f, 0.0f, "%.1f");
+                    describe("Biome amplitude (m) where ridge detail reaches full strength.");
                     ImGui::InputFloat("Mountain Amplitude Scale", &DebugState::debugAmplitudeScale,
                                       0.0f, 0.0f, "%.2f");
+                    describe("Multiplies all terrain height except ridge detail.");
 
                     ImGui::SeparatorText("Mountain Detail");
                     ImGui::InputFloat("Mountain Micro Cell Size",
                                       &DebugState::mountainMicroCellSize, 0.0f, 0.0f, "%.1f");
+                    describe("Spacing of the rounded Worley domes, in metres.");
                     ImGui::InputFloat("Mountain Micro Smoothing",
                                       &DebugState::mountainMicroSmoothing, 0.0f, 0.0f, "%.3f");
+                    describe("Creases between domes: 0 = sharp, 1 = smooth.");
                     ImGui::InputFloat("Mountain Micro Sharpness",
                                       &DebugState::mountainMicroSharpness, 0.0f, 0.0f, "%.2f");
+                    describe("Dome profile: above 1 = narrow peaks, below 1 = broad tops.");
                     ImGui::InputFloat("Mountain Detail Strength",
                                       &DebugState::mountainDetailStrength, 0.0f, 0.0f, "%.2f");
+                    describe("Dome height, as a fraction of biome amplitude x scale.");
                     ImGui::InputFloat("Mountain Micro Ridge Cell Size",
                                       &DebugState::mountainMicroRidgeCellSize, 0.0f, 0.0f, "%.1f");
+                    describe("Spacing of the Worley ridge network, in metres.");
                     ImGui::InputFloat("Mountain Micro Ridge Sharpness",
                                       &DebugState::mountainMicroRidgeSharpness, 0.0f, 0.0f, "%.2f");
+                    describe("Ridge profile: higher = thinner crests.");
                     ImGui::InputFloat("Mountain Micro Ridge Strength",
                                       &DebugState::mountainMicroRidgeStrength, 0.0f, 0.0f, "%.2f");
+                    describe("Ridge height, as a fraction of biome amplitude x scale.");
+
+                    ImGui::SeparatorText("Summit Ridges");
+                    ImGui::SliderFloat("Ridge Spacing", &DebugState::summitRidgeSpacing, 800.0f, 6000.0f,
+                                       "%.0f m", ImGuiSliderFlags_AlwaysClamp);
+                    describe("Distance between the main crests.");
+                    ImGui::SliderFloat("Ridge Height", &DebugState::summitRidgeHeight, 0.0f, 3000.0f,
+                                       "%.0f m", ImGuiSliderFlags_AlwaysClamp);
+                    describe("From gully floor to crest.");
+                    ImGui::SliderFloat("Ridge Warp", &DebugState::summitRidgeWarp, 0.0f, 0.5f,
+                                       "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                    describe("How much the crests wind.");
+                    ImGui::SliderFloat("Summit Start", &DebugState::summitStart, 0.0f, 0.5f,
+                                       "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                    describe("Where ridges begin. Higher = only the very tops.");
+
+                    ImGui::SeparatorText("Ridge Detail");
+                    ImGui::SliderFloat("Detail Size", &DebugState::detailWavelength, 100.0f,
+                                       1000.0f, "%.0f m", ImGuiSliderFlags_AlwaysClamp);
+                    describe("Width of the largest ridges and gullies.");
+                    ImGui::SliderFloat("Detail Height", &DebugState::detailHeight, 0.0f, 200.0f,
+                                       "%.0f m", ImGuiSliderFlags_AlwaysClamp);
+                    describe("Height of the largest ridges.");
+                    ImGui::SliderFloat("Detail Roughness", &DebugState::detailRoughness, 0.2f,
+                                       0.8f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                    describe("Strength of each finer layer. Higher = craggier.");
+                    ImGui::SliderFloat("Detail Warp", &DebugState::detailWarp, 0.0f, 150.0f,
+                                       "%.0f m", ImGuiSliderFlags_AlwaysClamp);
+                    describe("How much ridges and Worley edges meander.");
 
                     ImGui::Spacing();
                     if (ImGui::Button("Apply")) {

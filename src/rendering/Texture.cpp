@@ -7,6 +7,15 @@
 #include "rendering/ShaderProgram.hpp"
 #include "rendering/TextureManager.hpp"
 
+namespace {
+// Keeps ground seen at a shallow angle from dropping to a blurry mip.
+void enableMaxAnisotropy(GLenum target) {
+    float maxAnisotropy = 1.0f;
+    glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, &maxAnisotropy);
+    glTexParameterf(target, GL_TEXTURE_MAX_ANISOTROPY_EXT, maxAnisotropy);
+}
+}  // namespace
+
 Texture::Texture(const std::string& name, const std::string& uniform)
     : name(name), uniform(uniform) {
 }
@@ -317,6 +326,7 @@ void TextureDataArray2D::loadTexture(const std::string& texturePath) {
         glTexStorage3D(GL_TEXTURE_2D_ARRAY, mipLevels, GL_RGBA8, width, height, layerCount);
         glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
         glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        enableMaxAnisotropy(GL_TEXTURE_2D_ARRAY);
     } else {
         glBindTexture(GL_TEXTURE_2D_ARRAY, textureID);
     }
@@ -376,6 +386,7 @@ void TextureArray2D::loadTexture(const std::string& texturePath) {
         glTexStorage3D(GL_TEXTURE_2D_ARRAY, mipLevels, GL_SRGB8_ALPHA8, width, height, layerCount);
         glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
         glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        enableMaxAnisotropy(GL_TEXTURE_2D_ARRAY);
     } else {
         glBindTexture(GL_TEXTURE_2D_ARRAY, textureID);
     }

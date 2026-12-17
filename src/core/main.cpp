@@ -1,6 +1,8 @@
 #define TRACY_ENABLE
 
+#ifndef ENGINE_ASAN
 #include <mimalloc-new-delete.h>
+#endif
 
 #include <ios>
 

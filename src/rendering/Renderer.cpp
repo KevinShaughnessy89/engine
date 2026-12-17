@@ -16,6 +16,7 @@
 #include "components/rendering/InstancedRenderable.hpp"
 #include "components/rendering/Renderable.hpp"
 #include "components/rendering/SunState.hpp"
+#include "rendering/WaterRenderer.hpp"
 #include "components/rendering/ViewState.hpp"
 #include "core/Core.hpp"
 #include "core/PrecompiledHeader.hpp"
@@ -359,6 +360,11 @@ void Renderer::renderBatches(double deltaTime) {
 
         auto& renderableEntities = batches[currentBatch.layer];
         auto& instancedRenderableEntities = instancedBatches[currentBatch.layer];
+
+        // Drawn once everything solid is down, so it blends over what is under the surface.
+        if (currentBatch.layer == RenderLayer::Weather && DebugState::showWater) {
+            WaterRenderer::render(Display.getWaterShader());
+        }
 
         ShaderProgram* shader = useShader(currentBatch.shaderType);
 

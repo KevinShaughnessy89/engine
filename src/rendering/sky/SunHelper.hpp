@@ -27,6 +27,10 @@ class SunHelper {
         calculateSkyColors(sunState.topColor, sunState.horizonColor, sunState.bottomColor,
                            sunState.skyColorAverage, sunState.position);
         calculateAmbientStrength(sunState.ambientStrength, sunState.elevation);
+        // Outshines the sky by day. Sky light comes from all around, so too much of it flattens
+        // every slope.
+        sunState.lightStrength =
+            glm::mix(1.0f, 2.0f, glm::smoothstep(0.1f, 0.5f, sunState.elevation));
         sunState.intensity = intensity;
         sunState.time = timeOfDay;
     }
@@ -61,11 +65,12 @@ class SunHelper {
     }
 
     static void calculateAmbientStrength(float& ambientStrength, float elevation) {
-        float dayAmbient = 0.5f;
+        // Lower by day because the day sky itself is far brighter.
+        float dayAmbient = 0.2f;
         float nightAmbient = 0.35f;
 
         ambientStrength =
-            glm::mix(nightAmbient, dayAmbient, glm::smoothstep(0.1f, 1.0f, elevation));
+            glm::mix(nightAmbient, dayAmbient, glm::smoothstep(0.1f, 0.5f, elevation));
     }
 
     static void calculateSkyColors(glm::vec3& top, glm::vec3& horizon, glm::vec3& bottom,

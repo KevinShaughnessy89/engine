@@ -33,7 +33,7 @@ uniform float metalnessFactor;
 uniform mat4 view;
 uniform vec3 sunPosition;
 uniform vec3 viewPos;
-uniform vec3 sunColor;
+uniform vec3 lightColor;
 uniform float ambientStrength;
 uniform float screenWidth;
 uniform float screenHeight;
@@ -89,7 +89,7 @@ void main() {
     float viewDepth = -(view * vec4(FragPos, 1.0)).z;
     float shadow = sunVisibility(FragPos, N, lightDir, viewDepth);
 
-    vec3 result = sunLight(surface, viewDir, lightDir, sunColor) * shadow +
+    vec3 result = sunLight(surface, viewDir, lightDir, lightColor) * shadow +
                   skyLight(surface, viewDir) * ambientStrength * ssao;
     if (useEmissiveMap) result += texture(textureEmissive, TexCoords).rgb;
 

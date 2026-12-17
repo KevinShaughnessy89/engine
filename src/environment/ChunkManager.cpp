@@ -67,7 +67,7 @@ void ChunkManager::init() {
     std::cout << "Completed initial lookAhead" << std::endl;
 }
 
-void ChunkManager::regenerateTerrain() {
+void ChunkManager::regenerateTerrain(int triangleCount, int renderRadius) {
     // chunkCollisionGrid/Triangles are read every tick by the physics/collision FixedRateClock
     // threads (see CLAUDE.md's architecture notes) -- pause them before tearing that state down
     // on the main thread so a callback mid-tick can't race the reset. stop() joins the ticker
@@ -90,6 +90,8 @@ void ChunkManager::regenerateTerrain() {
     // TerrainMeshData after ChunkModel's buffers have already been reallocated out from under it.
     for (auto& future : genPipeline.attributeGenerationFutures) future.wait();
     genPipeline.attributeGenerationFutures.clear();
+    TerrainConfig::triangleCount = triangleCount;
+    TerrainConfig::renderRadius = renderRadius;
     genPipeline.processingChunks.clear();
     genPipeline.triangleGenerationTasks.clear();
     genPipeline.totalChunksLoaded = 0;

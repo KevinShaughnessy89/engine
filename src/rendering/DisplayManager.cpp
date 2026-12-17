@@ -56,6 +56,7 @@ void DisplayManager::loadShaders() {
                                       Config::terrainTessEvaluationPath);
     grassShader = new ShaderProgram(Config::grassVertexPath, Config::grassFragmentPath);
     skyShader = new ShaderProgram(Config::skyVertexPath, Config::skyFragmentPath);
+    waterShader = new ShaderProgram(Config::waterVertexPath, Config::waterFragmentPath);
     particleShader = new ShaderProgram(Config::particleVertexPath, Config::particleFragmentPath);
     combineShader = new ShaderProgram(Config::combineVertexPath, Config::combineFragmentPath);
     blurShader = new ShaderProgram(Config::blurVertexPath, Config::blurFragmentPath);

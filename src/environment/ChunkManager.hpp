@@ -19,7 +19,9 @@ class ChunkManager {
     // Tears down and rebuilds every chunk/collision/GL structure sized off
     // TerrainConfig::triangleCount, then reprimes the world around the camera. Called when
     // Triangle Count is changed live from the debug panel's Terrain tab.
-    void regenerateTerrain();
+    // Takes the new sizes so they are only written once no other thread is reading the old ones.
+    void regenerateTerrain(int triangleCount = TerrainConfig::triangleCount,
+                           int renderRadius = TerrainConfig::renderRadius);
     void lookAhead(int lookUpRadius);
     int currentLoadRadius() const;
     // Rebuilds LOD0/1 meshes + collision triangles for a render-only chunk from its baked

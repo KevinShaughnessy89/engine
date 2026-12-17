@@ -61,6 +61,20 @@ inline float mountainFrequency = 0.0000001f;
 inline float moistureFrequency = 0.00005f;
 inline float temperatureFrequency = 0.00025f;
 inline float biomeSigma = 0.35f;
+// Mountain range layer: climate positions where it starts and completes, and its ground lift in m.
+// Height of the sea surface in metres.
+inline float seaLevel = -20.0f;
+inline bool showWater = true;
+
+inline float foothillStart = -0.05f;
+inline float fullMountains = 0.5f;
+inline float groundRise = 800.0f;
+
+// Ridged mountain tops: main crest spacing and height in metres, warp as a fraction of spacing.
+inline float summitRidgeSpacing = 2500.0f;
+inline float summitRidgeHeight = 800.0f;
+inline float summitRidgeWarp = 0.25f;
+inline float summitStart = 0.15f;  // mountain noise value where the ridges begin to fade in
 
 // Terrain > Noise tab: amplitude (in world units) below which blended macro amplitude goes to the
 // lowland layer, with the remainder going to the mountain layer.
@@ -81,14 +95,20 @@ inline float mountainMaskThresholdHigh = 1200.0f;
 inline float mountainMicroCellSize = 400.0f;
 inline float mountainMicroSmoothing = 1.0f;  // 0 = sharp Voronoi creases, 1 = fully smooth
 inline float mountainMicroSharpness = 1.0f;  // 1 = linear falloff, >1 = sharper peak, <1 = flatter
-inline float mountainDetailStrength = 0.04f;
+inline float mountainDetailStrength = 0.0f;
 
 // Terrain > Noise tab: second Worley/cellular detail signal, tracing the cell-boundary ridge
 // network (F2-F1) instead of massifEnvelope's per-cell dome -- also called directly with raw world
 // coordinates (see HeightMapGenerator::getHeightAt).
 inline float mountainMicroRidgeCellSize = 400.0f;
 inline float mountainMicroRidgeSharpness = 1.0f;
-inline float mountainMicroRidgeStrength = 0.04f;
+inline float mountainMicroRidgeStrength = 0.0f;
+
+// Terrain > Noise tab: ridged Perlin detail between the mountain shapes and the surface bumps.
+inline float detailWavelength = 400.0f;  // size of the largest octave, in metres
+inline float detailHeight = 60.0f;       // height of the largest octave, in metres
+inline float detailRoughness = 0.5f;     // each finer octave's height relative to the one before
+inline float detailWarp = 80.0f;         // how far ridges and Worley edges meander, in metres
 
 // Terrain > Noise tab: multiplies the mountain layer's contribution to the final height (h =
 // lowland*lowlandAmplitude + mountain*mountainAmplitude*debugAmplitudeScale), independent of

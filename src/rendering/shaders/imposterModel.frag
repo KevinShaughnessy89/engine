@@ -12,7 +12,7 @@ in vec3 Normal;
 uniform sampler2D treeAtlasTexture;
 uniform vec3 viewPos;
 uniform vec3 sunPosition;
-uniform vec3 sunColor;
+uniform vec3 lightColor;
 uniform float ambientStrength;
 uniform int gridRes;
 
@@ -55,7 +55,7 @@ void main() {
     vec3 diffuse = kD * albedo / PI;
 
     vec3 ambient = irradiance * albedo * ambientStrength;
-    vec3 direct = diffuse * sunColor * NdotL;
+    vec3 direct = diffuse * lightColor * NdotL;
 
     FragColor = vec4(ambient + direct, texColor.a);
 }

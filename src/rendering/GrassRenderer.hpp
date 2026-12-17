@@ -8,7 +8,7 @@ class Renderer;
 // Draws the grass around the camera, tile by tile. grass.vert builds every blade from its instance
 // number, so there is no mesh or texture behind it.
 namespace GrassRenderer {
-inline constexpr float bladesPerSquareMeter = 192.0f;
+inline constexpr float bladesPerSquareMeter = 400.0f;
 // Past fullDensityDistance, density falls off as 1 / distance^densityFalloff.
 inline constexpr float fullDensityDistance = 8.0f;
 inline constexpr float densityFalloff = 1.35f;

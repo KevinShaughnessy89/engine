@@ -1,6 +1,7 @@
 #version 420 core
 
 #include "groundCover.glsl"
+#include "groundDetail.glsl"
 #include "shadows.glsl"
 
 // Draws grass with no vertex buffer: gl_InstanceID picks the blade, gl_VertexID the point on it.
@@ -9,7 +10,6 @@ out vec3 color;
 
 uniform mat4 view;
 uniform mat4 projection;
-uniform vec3 viewPos;
 uniform float screenHeight;
 uniform float time;
 
@@ -23,12 +23,12 @@ uniform float densityFalloff;
 uniform bool isFarField;
 uniform vec2 handover;  // the distances over which the far field replaces the near one
 uniform float maxDistance;
+uniform float seaLevel;
 
 uniform sampler2D heightBuffer;
 uniform sampler2D normalMapBuffer;
 uniform float worldTexelSize;
 uniform float normalMapBufferSize;
-uniform sampler2D textureDisplacement;
 uniform sampler2DArray textureDiffuseArray;
 uniform float chunkWorldSize;
 
@@ -45,12 +45,9 @@ const vec2 WIND_DIRECTION = normalize(vec2(1.0, 0.4));
 const float WIND_SPEED = 4.0;
 const float WIND_STRENGTH = 0.7;
 
-// Must match terrain.frag and terrain.tese.
+// Must match terrain.frag.
 const int GRASS_LAYER = 0;
 const float DIFFUSE_TILE_SCALE = 128.0;
-const float DISPLACEMENT_TILE_SCALE = 4.0;
-const float DISPLACEMENT_SCALE = 0.40;
-const float DISPLACEMENT_MID_LEVEL = 0.372;
 
 uint scramble(uint v) {
     uint state = v * 747796405u + 2891336453u;
@@ -124,10 +121,12 @@ void main() {
         return;
     }
 
-    float bump = textureLod(textureDisplacement,
-                            rootXZ / chunkWorldSize * DISPLACEMENT_TILE_SCALE, 0.0).r;
-    vec3 root = vec3(rootXZ.x, groundHeight(rootXZ), rootXZ.y) +
-                normal * (bump - DISPLACEMENT_MID_LEVEL) * DISPLACEMENT_SCALE;
+    vec3 root = vec3(rootXZ.x, groundHeight(rootXZ), rootXZ.y);
+    root += detailOffset(root, normal);
+    if (root.y < seaLevel) {
+        skipBlade();
+        return;
+    }
 
     // Blades past the density for this distance shrink away instead of popping.
     float viewDistance = distance(viewPos, root);

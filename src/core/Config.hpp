@@ -18,6 +18,8 @@ extern const std::string grassVertexPath;
 extern const std::string grassFragmentPath;
 extern const std::string skyVertexPath;
 extern const std::string skyFragmentPath;
+extern const std::string waterVertexPath;
+extern const std::string waterFragmentPath;
 extern const std::string particleVertexPath;
 extern const std::string particleFragmentPath;
 extern const std::string blurVertexPath;
