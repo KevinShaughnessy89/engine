@@ -30,6 +30,10 @@ void DisplayManager::init() {
 void DisplayManager::updateProjectionMatrices(int screenWidth, int screenHeight) {
     orthographicMatrix =
         glm::ortho(0.0f, (float)screenWidth, 0.0f, (float)screenHeight, -1.0f, 1.0f);
+    updatePerspectiveMatrix();
+}
+
+void DisplayManager::updatePerspectiveMatrix() {
     DisplayState::perspectiveMatrix =
         glm::perspective(glm::radians(DisplayState::perspectiveFOV), DisplayState::aspect,
                          DisplayState::nearPlane, DisplayState::farPlane);
@@ -50,6 +54,7 @@ void DisplayManager::loadShaders() {
     terrainShader = new ShaderProgram(Config::terrainVertexPath, Config::terrainFragmentPath,
                                       Config::terrainTessControlPath,
                                       Config::terrainTessEvaluationPath);
+    grassShader = new ShaderProgram(Config::grassVertexPath, Config::grassFragmentPath);
     skyShader = new ShaderProgram(Config::skyVertexPath, Config::skyFragmentPath);
     particleShader = new ShaderProgram(Config::particleVertexPath, Config::particleFragmentPath);
     combineShader = new ShaderProgram(Config::combineVertexPath, Config::combineFragmentPath);
@@ -58,7 +63,7 @@ void DisplayManager::loadShaders() {
     shadowDepthShader =
         new ShaderProgram(Config::shadowDepthVertexPath, Config::shadowDepthFragmentPath);
     instancedShadowDepthShader = new ShaderProgram(Config::instancedShadowDepthVertexPath,
-                                                   Config::shadowDepthFragmentPath);
+                                                   Config::instancedShadowDepthFragmentPath);
     imposterShadowDepthShader = new ShaderProgram(Config::imposterShadowDepthVertexPath,
                                                   Config::imposterShadowDepthFragmentPath);
     instancedModelShader =
@@ -67,6 +72,9 @@ void DisplayManager::loadShaders() {
         new ShaderProgram(Config::imposterModelVertexPath, Config::imposterModelFragmentPath);
     irradianceShader =
         new ShaderProgram(Config::irradianceVertexPath, Config::irradianceFragmentPath);
+    prefilterShader =
+        new ShaderProgram(Config::irradianceVertexPath, Config::prefilterFragmentPath);
+    brdfLUTShader = new ShaderProgram(Config::blurVertexPath, Config::brdfLUTFragmentPath);
     normalMapShader = new ComputeShader(Config::computeShaderPath);
 }
 
@@ -218,6 +226,8 @@ ShaderProgram* DisplayManager::getShaderProgramFromType(ShaderType shaderType) {
             return instancedModelShader;
         case ShaderType::ImposterModel:
             return imposterModelShader;
+        case ShaderType::Grass:
+            return grassShader;
     }
 
     return nullptr;
@@ -253,6 +263,8 @@ GLuint DisplayManager::getShaderIdFromShaderType(ShaderType shaderType) {
             return instancedModelShader->ID;
         case ShaderType::ImposterModel:
             return imposterModelShader->ID;
+        case ShaderType::Grass:
+            return grassShader->ID;
     }
 
     return 0;

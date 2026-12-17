@@ -40,7 +40,7 @@ void MovementController::setMovementKeyBindings() {
 }
 
 void MovementController::setKeyEventBindings() {
-    insertKeyEventCallbackFunction(GLFW_KEY_F, &MovementController::toggleFreelook);
+    insertKeyEventCallbackFunction(GLFW_KEY_F, &MovementController::cycleCameraMode);
     insertKeyEventCallbackFunction(GLFW_KEY_LEFT_SHIFT, &MovementController::toggleMovementState);
 }
 
@@ -52,8 +52,8 @@ void MovementController::onKeyEvent(int key, int scancode, int action, int mods)
     }
 }
 
-void MovementController::toggleFreelook() {
-    CameraController::toggleFreelook();
+void MovementController::cycleCameraMode() {
+    CameraController::cycleMode();
 }
 
 void MovementController::onContinuousInput(double deltaTime, const KeyHandling& keyHandler) {
@@ -105,7 +105,7 @@ void MovementController::setPitch(float radians) {
 }
 
 // Always turns the camera. Only turns the character's body when it's actually the thing being
-// controlled (FIXED) -- otherwise looking around in FREE would spin the character in place while
+// controlled -- otherwise looking around in FREE would spin the character in place while
 // it's sitting there unattended.
 void MovementController::setYaw(float radians) {
     auto& view = Registry.get<ViewState>(CameraController::activeCamera);
@@ -116,8 +116,8 @@ void MovementController::setYaw(float radians) {
 }
 
 // WASD drives exactly one thing depending on mode: the free camera in FREE, or the character's
-// body in FIXED -- never both, so the unattended one doesn't drift off on its own. In FIXED,
-// position itself now comes entirely from the animation clip's root motion (see
+// body otherwise -- never both, so the unattended one doesn't drift off on its own. The body's
+// position comes entirely from the animation clip's root motion (see
 // KinematicController::updateBody), so WASD only signals movement intent for clip selection.
 void MovementController::applyMovement(const glm::vec3& freeVector, double deltaTime) {
     auto& camState = Registry.get<CameraState>(CameraController::activeCamera);

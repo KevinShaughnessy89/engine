@@ -1,5 +1,7 @@
 #pragma once
 
+#include <shared_mutex>
+
 #include "common/PairHash.hpp"
 #include "core/Clipmap.hpp"
 #include "core/PrecompiledHeader.hpp"
@@ -53,6 +55,8 @@ class ChunkModel {
     // Baked per-chunk heightmaps keyed by gridCoord: flat (triangleCount+3)^2 grid, GL row-major
     // (index = z * width + x). Sampled via HeightMapGenerator::bilerpHeightAt.
     std::unordered_map<glm::ivec2, std::vector<float>, PairHash_1> heightMaps;
+    // Only the main thread changes heightMaps, but physics reads it while chunks stream in.
+    mutable std::shared_mutex heightMapsMutex;
     size_t maxLoadedChunks;
 
     // Global per-frame resource (not per-entity material data): bound directly at a fixed reserved
@@ -67,7 +71,10 @@ class ChunkModel {
     std::unique_ptr<Texture2D> normalMapBufferTexture;
     std::unique_ptr<TextureDataArray2D> terrainNormalMapArray;
     std::unique_ptr<TextureArray2D> terrainDiffuseMapArray;
-    Clipmap<glm::vec2> normalMapBuffer;
+    Clipmap<glm::vec3> normalMapBuffer;  // normal.x, normal.z, sky visibility
+    // Baked heights on the same texel grid, for grass.vert to stand blades on.
+    Clipmap<float> heightBuffer;
+    std::unique_ptr<Texture2D> heightBufferTexture;
 
    private:
     GLuint sharedVAO_lod0, sharedVBO_lod0, sharedEBO_lod0;

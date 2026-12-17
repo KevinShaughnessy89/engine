@@ -63,33 +63,13 @@ std::vector<std::vector<glm::vec3>> generateVertices(int minX, int maxX, int min
     int heightMapWidth = TerrainConfig::triangleCount + 3;
     auto heightAt = [&](int x, int z) { return heightMap[z * heightMapWidth + x]; };
 
-    // Chunk-border vertices off the LOD2 lattice snap onto the chord between their multiple-of-4
-    // neighbors, so every LOD tier renders the identical border polyline -- without this, a finer
-    // chunk's true edge heights tear away from a coarser neighbor's chords (the per-boundary seam).
-    // heightMap indices carry a 1-sample border: index 0 == grid coord -1.
-    auto lockedBorderHeight = [&](int x, int z) -> float {
-        int tc = TerrainConfig::triangleCount;
-        constexpr int stride = TerrainConfig::lod2Stride;
-        if ((x == 0 || x == tc) && z % stride != 0) {
-            int z0 = (z / stride) * stride;
-            float t = static_cast<float>(z - z0) / stride;
-            return glm::mix(heightAt(x + 1, z0 + 1), heightAt(x + 1, z0 + stride + 1), t);
-        }
-        if ((z == 0 || z == tc) && x % stride != 0) {
-            int x0 = (x / stride) * stride;
-            float t = static_cast<float>(x - x0) / stride;
-            return glm::mix(heightAt(x0 + 1, z + 1), heightAt(x0 + stride + 1, z + 1), t);
-        }
-        return heightAt(x + 1, z + 1);
-    };
-
     for (int z = 0; z <= TerrainConfig::triangleCount; z++) {
         for (int x = 0; x <= TerrainConfig::triangleCount; x++) {
             float t_x = static_cast<float>(x) / TerrainConfig::triangleCount;
             float t_z = static_cast<float>(z) / TerrainConfig::triangleCount;
             float posX = minX + t_x * (maxX - minX);
             float posZ = minZ + t_z * (maxZ - minZ);
-            float height = lockedBorderHeight(x, z);
+            float height = heightAt(x + 1, z + 1);
 
             glm::vec3 vertex = glm::vec3(posX, height, posZ);
             vertices[0].emplace_back(vertex);
@@ -112,6 +92,27 @@ constexpr int thermalErosionIterations = 100;
 constexpr int smoothingIterations = 1;
 constexpr float smoothingLambda = 0.3f;
 constexpr int filterHalo = thermalErosionIterations + smoothingIterations + 1;
+
+// Chunk-border heights off the LOD2 lattice snap onto the chord between their lattice neighbors, so
+// every LOD tier draws the identical border line and neighboring chunks meet without a crack. Done
+// on the heightmap rather than the vertices so grounding and foot IK stand on the drawn surface.
+void snapBordersToLod2(std::vector<float>& heightMap) {
+    constexpr int stride = TerrainConfig::lod2Stride;
+    int cells = TerrainConfig::triangleCount;
+    int width = cells + 3;
+    // Indices carry a 1-sample border: index 0 == grid coord -1.
+    auto heightAt = [&](int x, int z) -> float& { return heightMap[(z + 1) * width + x + 1]; };
+
+    for (int i = 0; i < cells; i++) {
+        if (i % stride == 0) continue;
+        int start = (i / stride) * stride;
+        float t = static_cast<float>(i - start) / stride;
+        for (int edge : {0, cells}) {
+            heightAt(edge, i) = glm::mix(heightAt(edge, start), heightAt(edge, start + stride), t);
+            heightAt(i, edge) = glm::mix(heightAt(start, edge), heightAt(start + stride, edge), t);
+        }
+    }
+}
 
 void generateHeightMap(TerrainMeshData& data, int minX, int minZ, int maxX, int maxZ) {
     int width = TerrainConfig::triangleCount + 3;
@@ -155,6 +156,7 @@ void generateHeightMap(TerrainMeshData& data, int minX, int minZ, int maxX, int 
                 EnvironmentState::globalMaxHeight = height;
         }
     }
+    snapBordersToLod2(data.heightMap);
 
     // One extra texel of halo beyond heightMap's own border, so calculateNormals's Sobel kernel
     // has real (bit-for-bit-consistent, since it comes from the same padded bake) neighbor data
@@ -172,7 +174,18 @@ void generateHeightMap(TerrainMeshData& data, int minX, int minZ, int maxX, int 
     }
 
     float worldTexelSize = static_cast<float>(maxX - minX) / TerrainConfig::triangleCount;
-    data.normalMap = calculateNormals(normalSourceHeightMap, normalSourceWidth, worldTexelSize);
+    std::vector<glm::vec2> normals =
+        calculateNormals(normalSourceHeightMap, normalSourceWidth, worldTexelSize);
+
+    // The halo baked for erosion doubles as the surroundings that can block the sky.
+    static_assert(filterHalo >= HeightMapGenerator::SKY_VISIBILITY_REACH);
+    std::vector<float> visibility =
+        HeightMapGenerator::skyVisibility(padded, paddedSize, filterHalo);
+
+    data.normalMap.resize(normals.size());
+    for (size_t i = 0; i < normals.size(); i++) {
+        data.normalMap[i] = glm::vec3(normals[i], visibility[i]);
+    }
 }
 
 std::vector<glm::vec2> calculateNormals(const std::vector<float>& heightMap, int width,

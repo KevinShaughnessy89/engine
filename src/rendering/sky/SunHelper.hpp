@@ -71,7 +71,8 @@ class SunHelper {
     static void calculateSkyColors(glm::vec3& top, glm::vec3& horizon, glm::vec3& bottom,
                                    glm::vec3& average, const glm::vec3& sunPosition) {
         glm::vec3 direction = glm::normalize(sunPosition);
-        float sunAngle = glm::degrees(asin(direction.y));
+        // The thresholds below were tuned for a sun that peaks at 45 degrees instead of 33.
+        float sunAngle = glm::degrees(asin(direction.y)) * (45.0f / 33.0f);
 
         if (sunAngle < -5.f) {
             // Deep night
@@ -141,13 +142,15 @@ class SunHelper {
 
         float a = distance;         // horizontal range (east-west)
         float b = distance * 0.8f;  // depth range (north-south), optional for tilt
-        float h = distance * 0.8f;  // height of arc
+        // 33 degrees up at noon: low enough for slopes to stay half lit, half shaded all day.
+        float h = distance * 0.52f;
 
         sunPosition.x = a * cos(theta);
         sunPosition.y = h * sin(theta);  // highest at noon
         sunPosition.z = b * sin(theta);
 
-        elevation = sunPosition.y / distance;  // Normalize elevation for color calculations
+        // Only sets the colors and ambient light, so it follows the time of day and not the height.
+        elevation = 0.8f * sin(theta);
     }
 
     static glm::mat4 calculateModelMatrix(const glm::vec3& sunPosition) {

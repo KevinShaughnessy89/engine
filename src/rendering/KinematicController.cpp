@@ -7,6 +7,7 @@
 #include "collision/CollisionManager.hpp"
 #include "collision/KinematicResolver.hpp"
 #include "collision/ResolvedConstraint.hpp"
+#include "collision/TrunkGrid.hpp"
 #include "components/collision/ShapeData.hpp"
 #include "components/physics/KinematicBody.hpp"
 #include "components/rendering/CameraState.hpp"
@@ -62,6 +63,25 @@ void KinematicController::updateBody(entt::entity entity, double deltaTime) {
         body.wasGrounded = true;
     }
 
+    // Moving only sideways, and only as far as the overlap, makes the character slide around a
+    // trunk instead of stopping dead.
+    if (auto trunks = TrunkGrid::current()) {
+        for (const Trunk& trunk : trunks->findNear(body.targetPosition, body.colliderRadius)) {
+            bool isAbove = body.targetPosition.y > trunk.base.y + trunk.height;
+            bool isBelow = body.targetPosition.y + body.colliderHeight < trunk.base.y;
+            if (isAbove || isBelow) continue;
+
+            glm::vec2 offset(body.targetPosition.x - trunk.base.x,
+                             body.targetPosition.z - trunk.base.z);
+            float distance = glm::length(offset);
+            glm::vec2 away = distance > 1e-4f ? offset / distance : glm::vec2(1.0f, 0.0f);
+            float overlap = body.colliderRadius + trunk.radius - distance;
+            if (overlap <= 0.0f) continue;
+            body.targetPosition.x += away.x * overlap;
+            body.targetPosition.z += away.y * overlap;
+        }
+    }
+
     CandidateSet candidates = Collision.getCandidates(body.targetPosition);
 
     std::vector<uint32_t> combinedCandidates;
@@ -78,8 +98,7 @@ void KinematicController::updateBody(entt::entity entity, double deltaTime) {
     body.position = resolvedConstraint.position;
 
     body.velocity = (body.position - body.previousPosition) / float(deltaTime);
-    body.collisionSphere.currentCenter = body.position;
-    if (cameraState.cameraMode == CameraMode::FIXED) {
+    if (cameraState.cameraMode != CameraMode::FREE) {
         body.orientation =
             glm::quatLookAt(glm::normalize(glm::vec3(view.forward.x, 0.0f, view.forward.z)),
                             CameraConstants::WORLD_UP_AXIS);

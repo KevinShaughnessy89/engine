@@ -5,9 +5,9 @@
 #include "character/IKFootCorrector.hpp"
 #include "character/PoseUtils.hpp"
 #include "components/physics/KinematicBody.hpp"
+#include "components/rendering/AnimationState.hpp"
 #include "components/rendering/FootIKRig.hpp"
 #include "components/rendering/FootIKState.hpp"
-#include "components/rendering/AnimationState.hpp"
 #include "components/rendering/SkeletonComponent.hpp"
 #include "rendering/UniformUpdater.hpp"
 
@@ -29,8 +29,7 @@ bool isValidClip(const std::vector<AnimationClip>& clips, int clipID) {
 // Smoothstep so the crossfade eases in and out instead of changing pose velocity abruptly.
 float blendFactor(const AnimationState& animationState) {
     if (!animationState.isBlending || animationState.blendDuration <= 0.0f) return 1.0f;
-    return glm::smoothstep(0.0f, 1.0f,
-                           animationState.blendElapsed / animationState.blendDuration);
+    return glm::smoothstep(0.0f, 1.0f, animationState.blendElapsed / animationState.blendDuration);
 }
 
 glm::vec3 interpolatePosition(const std::vector<Vec3Key>& keys, float time) {
@@ -180,6 +179,13 @@ glm::vec3 advanceRootStream(glm::vec3 current, bool looped, bool reseed, glm::ve
     return delta;
 }
 
+// The root translation left in the pose once the axes this clip turns into body motion are removed.
+glm::vec3 withoutRootMotion(glm::vec3 translation, const AnimationClip& clip) {
+    if (clip.allowRootMotionX) translation.x = 0.0f;
+    if (clip.allowRootMotionZ) translation.z = 0.0f;
+    return translation;
+}
+
 // Pipeline: sample localPose -> extract root motion -> FK -> foot IK -> skin matrices.
 void computeSkinMatrices(SkeletonComponent& skeleton, const FootIKRig* footIKRig,
                          FootIKState* footIKState, const AnimationState& animationState,
@@ -215,12 +221,14 @@ void computeSkinMatrices(SkeletonComponent& skeleton, const FootIKRig* footIKRig
         }
 
         const AnimationClip& activeClip = animationState.clips[animationState.activeClipID];
-        glm::vec3 activeTranslation = sampleRootTranslation(
-            animationState, animationState.activeClipID, rootName, rootBind,
-            animationState.currentTime);
-        glm::vec3 delta = advanceRootStream(
-            activeTranslation, activeLooped, transitionStarted, skeleton.previousRootTranslation,
-            skeleton.previousRootDeltaPos, activeClip.allowRootMotionX, activeClip.allowRootMotionZ);
+        glm::vec3 activeTranslation =
+            sampleRootTranslation(animationState, animationState.activeClipID, rootName, rootBind,
+                                  animationState.currentTime);
+        glm::vec3 delta =
+            advanceRootStream(activeTranslation, activeLooped, transitionStarted,
+                              skeleton.previousRootTranslation, skeleton.previousRootDeltaPos,
+                              activeClip.allowRootMotionX, activeClip.allowRootMotionZ);
+        glm::vec3 poseTranslation = withoutRootMotion(activeTranslation, activeClip);
 
         if (animationState.isBlending) {
             const AnimationClip& fromClip = animationState.clips[animationState.fromClipID];
@@ -232,14 +240,17 @@ void computeSkinMatrices(SkeletonComponent& skeleton, const FootIKRig* footIKRig
                 skeleton.previousFromRootDeltaPos, fromClip.allowRootMotionX,
                 fromClip.allowRootMotionZ);
             delta = glm::mix(fromDelta, delta, blendFactor(animationState));
+            poseTranslation = glm::mix(withoutRootMotion(fromTranslation, fromClip),
+                                       poseTranslation, blendFactor(animationState));
         }
 
         skeleton.pendingRootMotion += delta;
         skeleton.previousRootClipID = animationState.activeClipID;
 
-        // Any axis consumed into body motion above is removed from the pose so it isn't applied twice.
-        if (activeClip.allowRootMotionX) localPose[rootID][3].x = 0.0f;
-        if (activeClip.allowRootMotionZ) localPose[rootID][3].z = 0.0f;
+        // Each clip drops its own axes before blending: using the active clip's alone would bring
+        // back the outgoing clip's travel (e.g. Strafe's X under Idle) as a sideways pop.
+        localPose[rootID][3].x = poseTranslation.x;
+        localPose[rootID][3].z = poseTranslation.z;
     }
 
     PoseUtils::forwardKinematics(skeleton);
@@ -266,10 +277,6 @@ void startClipTransition(AnimationState& animationState, int nextClipID) {
     const int previousClipID = animationState.activeClipID;
     const float previousTime = animationState.currentTime;
 
-    std::cerr << "[AnimTransition] " << (isValidClip(clips, previousClipID) ? clips[previousClipID].name : "<none>")
-              << " (t=" << previousTime << "/" << (isValidClip(clips, previousClipID) ? clips[previousClipID].duration : 0.0f)
-              << ") -> " << clips[nextClipID].name << std::endl;
-
     animationState.activeClipID = nextClipID;
     animationState.blendDuration = animationState.blendDurationRequest;
 
@@ -278,8 +285,10 @@ void startClipTransition(AnimationState& animationState, int nextClipID) {
     // but on a short clip (e.g. Strafe) can play through a big chunk of its own cycle during the
     // fade -- cap the blend so it never eats more than a quarter of either clip's duration.
     if (isValidClip(clips, previousClipID)) {
-        float shorterDuration = std::min(clips[previousClipID].duration, clips[nextClipID].duration);
-        animationState.blendDuration = std::min(animationState.blendDuration, shorterDuration * 0.25f);
+        float shorterDuration =
+            std::min(clips[previousClipID].duration, clips[nextClipID].duration);
+        animationState.blendDuration =
+            std::min(animationState.blendDuration, shorterDuration * 0.25f);
     }
 
     // Nothing to crossfade from on the very first clip, so start it cold at its own frame zero.
@@ -301,10 +310,9 @@ void startClipTransition(AnimationState& animationState, int nextClipID) {
     // other clip's loop -- skip it and start that clip at its own frame zero instead.
     bool touchesIdle = clips[previousClipID].name == "Idle" || clips[nextClipID].name == "Idle";
     const float previousDuration = clips[previousClipID].duration;
-    animationState.currentTime =
-        (!touchesIdle && previousDuration > 0.0f)
-            ? previousTime / previousDuration * clips[nextClipID].duration
-            : 0.0f;
+    animationState.currentTime = (!touchesIdle && previousDuration > 0.0f)
+                                     ? previousTime / previousDuration * clips[nextClipID].duration
+                                     : 0.0f;
 }
 
 void updateAnimationState(float deltaTime, GLuint ssbo) {
@@ -347,7 +355,8 @@ void updateAnimationState(float deltaTime, GLuint ssbo) {
         std::span<glm::mat4> skinMatricesSpan(slice, skeleton.bones.size());
         glm::mat4 modelMatrix = UniformUpdater::calculateModelMatrix(entity);
 
-        // Without a body there's no motion to read, so leave the solver on its penetration fallback.
+        // Without a body there's no motion to read, so leave the solver on its penetration
+        // fallback.
         bool isGrounded = true;
         float horizontalSpeed = std::numeric_limits<float>::max();
         if (const auto* body = Registry.try_get<KinematicBody>(entity)) {

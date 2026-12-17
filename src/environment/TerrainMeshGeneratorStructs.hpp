@@ -26,8 +26,9 @@ struct TerrainMeshData {
     // Same layout/width as heightMap. XZ components of the Sobel-derived per-texel normal (see
     // TerrainMeshGenerator::calculateNormals); Y is reconstructed in-shader as
     // sqrt(1 - x*x - z*z), which is unambiguous since heightfield-derived normals always have a
-    // positive Y (slope never reaches 90 degrees).
-    std::vector<glm::vec2> normalMap;
+    // positive Y (slope never reaches 90 degrees). The third component is how much of the sky the
+    // texel sees (see HeightMapGenerator::skyVisibility).
+    std::vector<glm::vec3> normalMap;
     std::vector<Texture*> textures;
     std::vector<TriangleEntityBuilder> triangles;
     float minHeight = std::numeric_limits<float>::max();

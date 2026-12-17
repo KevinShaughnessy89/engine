@@ -27,8 +27,7 @@ class CollisionManager {
     CollisionManager() {}
     ContactResolver contactResolver;
     std::vector<ContactManifold> checkDynamicIntersections(
-        std::vector<entt::entity> dynamicObjects);
-    void processHeightMapCollisions(std::vector<entt::entity> dynamicObjects, float duration);
+        const std::vector<entt::entity>& dynamicObjects);
     CollisionResult checkIntersection(const ShapeData& objectA, const ShapeData& objectB);
     CollisionResult checkIntersection(const ShapeData& objectA, const TriangleData& triangleB);
     ContactManifold populatManifold(CollisionResult result, const ShapeData& objectA,
@@ -39,7 +38,7 @@ class CollisionManager {
     std::vector<ContactManifold> checkIntersectionsFromCandidates(
         const std::vector<entt::entity>& dynamicCandidates,
         const std::vector<uint32_t>& triangleCandidates, const ShapeData& incidentVolume);
-    void processCollisions(float duration);
+    void processCollisions();
     ContactManifold populateManifold(const ShapeData& objectA, const ShapeData& objectB,
                                      CollisionResult result);
     ContactManifold populateManifold(const ShapeData& objectA, const TriangleData& triangleB,

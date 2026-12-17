@@ -138,6 +138,18 @@ void ChunkGenerationPipeline::createChunk(TerrainMeshData& meshData) {
                                       meshData.gridCoords.y * TerrainConfig::triangleCount - 1,
                                       heightMapWidth, heightMapWidth, meshData.normalMap);
 
+    // Without the halo: its samples miss the neighbor's border snapping and would overwrite it.
+    int vertexWidth = TerrainConfig::triangleCount + 1;
+    std::vector<float> vertexHeights(vertexWidth * vertexWidth);
+    for (int z = 0; z < vertexWidth; z++) {
+        std::copy_n(meshData.heightMap.begin() + (z + 1) * heightMapWidth + 1, vertexWidth,
+                    vertexHeights.begin() + z * vertexWidth);
+    }
+    chunkModel.heightBuffer.upload(meshData.gridCoords.x * TerrainConfig::triangleCount,
+                                   meshData.gridCoords.y * TerrainConfig::triangleCount,
+                                   vertexWidth, vertexWidth, vertexHeights);
+
+    std::unique_lock lock(chunkModel.heightMapsMutex);
     chunkModel.heightMaps[meshData.gridCoords] = std::move(meshData.heightMap);
 }
 
@@ -173,8 +185,11 @@ void ChunkGenerationPipeline::processAttributeGenerationQueue() {
     // Fill workers only up to the core count so the backlog stays reorderable/discardable here
     // rather than being buried in uncancellable std::async futures.
     size_t maxInFlight = std::max(4u, std::thread::hardware_concurrency());
+    constexpr size_t maxInBackground = 2;  // far chunks can wait; the game needs the cores
     while (!attributeGenerationQueue.empty() && attributeGenerationFutures.size() < maxInFlight) {
         ChunkTask task = attributeGenerationQueue.front();
+        bool isFar = chebyshev(task.gridCoords) > TerrainConfig::initialLoadRadius;
+        if (isLoaded && isFar && attributeGenerationFutures.size() >= maxInBackground) break;
         attributeGenerationQueue.pop_front();
 
         attributeGenerationFutures.emplace_back(std::async(std::launch::async, [this, task] {

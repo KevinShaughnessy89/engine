@@ -13,8 +13,7 @@ struct AnimationState {
     float blendDuration = 0.0f;          // duration of the in-flight blend
     float blendDurationRequest = 0.15f;  // duration the next transition will use
     bool isBlending = false;
-    int skinSlot =
-        std::numeric_limits<int>::max();  // which slice of the shared bone SSBO this entity uses
+    int skinSlot = -1;                    // which slice of the shared bone SSBO this entity uses
     float currentTime = 0.0f;             // seconds into activeClipID — advanced every frame
     float playbackSpeed = 1.0f;           // multiplier on deltaTime, default 1.0
     bool looping = true;                  // whether to wrap or clamp at clip end

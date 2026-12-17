@@ -1,5 +1,6 @@
 #include "DebugPanel.hpp"
 
+#include <format>
 #include <tracy/Tracy.hpp>
 
 #include "character/CharacterController.hpp"
@@ -333,9 +334,31 @@ void DebugPanel::renderDebugPanel() {
                     ImGui::SliderInt("Triangle Count", &pendingTriangleExponent,
                                      minTriangleExponent, maxTriangleExponent,
                                      triangleCountLabel.c_str(), ImGuiSliderFlags_NoInput);
+
+                    // The clipmaps hold every loaded chunk in one texture, which caps the distance
+                    // at high triangle counts (see ChunkModel::initialize).
+                    static const int maxTextureSize = [] {
+                        GLint size;
+                        glGetIntegerv(GL_MAX_TEXTURE_SIZE, &size);
+                        return size;
+                    }();
+                    int texelsPerChunk = (1 << pendingTriangleExponent) + 3;
+                    int maxRadius = std::min(48, maxTextureSize / (2 * texelsPerChunk) - 2);
+                    pendingRenderRadius = std::min(pendingRenderRadius, maxRadius);
+                    float kilometers = pendingRenderRadius * TerrainConfig::gridSize / 1000.0f;
+                    std::string distanceLabel = std::format("{:.1f} km", kilometers);
+                    ImGui::SliderInt("Render Distance", &pendingRenderRadius, 4, maxRadius,
+                                     distanceLabel.c_str(), ImGuiSliderFlags_NoInput);
+
                     if (ImGui::Button("Apply")) {
                         TerrainConfig::triangleCount = 1 << pendingTriangleExponent;
+                        TerrainConfig::renderRadius = pendingRenderRadius;
                         Chunks.regenerateTerrain();
+                    }
+                    if (!Chunks.genPipeline.processingChunks.empty()) {
+                        ImGui::SameLine();
+                        ImGui::Text("%zu chunks left to load",
+                                    Chunks.genPipeline.processingChunks.size());
                     }
 
                     ImGui::SliderFloat("LOD 1 Distance", &TerrainConfig::lod1Distance, 0.0f,
@@ -408,10 +431,10 @@ void DebugPanel::renderDebugPanel() {
             ViewState& view = Registry.get<ViewState>(CameraController::activeCamera);
             CameraState& camState = Registry.get<CameraState>(CameraController::activeCamera);
             ImGui::Text("Camera Mode: %s",
-                       camState.cameraMode == CameraMode::FREE ? "FREE" : "FIXED");
+                        cameraModeToString(camState.cameraMode));
             ImGui::Text("Camera Position: (%.2f, %.2f, %.2f)", view.position.x, view.position.y,
                         view.position.z);
-            ImGui::DragFloat("Camera Speed (FREE)", &view.speed, 1.0f, 0.0f, 2000.0f);
+            ImGui::DragFloat("Free Camera Speed", &view.speed, 1.0f, 0.0f, 2000.0f);
 
             if (CharacterController::activeCharacter != entt::null) {
                 KinematicBody& body = Registry.get<KinematicBody>(CharacterController::activeCharacter);
@@ -419,7 +442,7 @@ void DebugPanel::renderDebugPanel() {
                            body.position.y, body.position.z);
                 // Also scales AnimationState::playbackSpeed for the Walk clip -- see
                 // CharacterController::update.
-                ImGui::DragFloat("Character Speed (FIXED)", &body.speed, 10.0f, 0.0f, 8000.0f);
+                ImGui::DragFloat("Character Speed", &body.speed, 10.0f, 0.0f, 8000.0f);
             }
 
             ImGui::Spacing();

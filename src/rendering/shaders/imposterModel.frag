@@ -1,5 +1,7 @@
 #version 420 core
 
+#include "pbr.glsl"
+
 out vec4 FragColor;
 
 in vec2 TexCoords;
@@ -8,7 +10,6 @@ in vec3 TintColor;
 in vec3 Normal;
 
 uniform sampler2D treeAtlasTexture;
-uniform samplerCube irradianceMap;
 uniform vec3 viewPos;
 uniform vec3 sunPosition;
 uniform vec3 sunColor;
@@ -19,10 +20,6 @@ vec2 octEncode(vec3 n) {
     n = normalize(n);
     float l1norm = abs(n.x) + abs(n.y) + abs(n.z);
     return n.xy / l1norm;  // [-1, 1]
-}
-
-vec3 F_Schlick(float cosTheta, vec3 F0) {
-    return F0 + (1.0 - F0) * pow(1.0 - cosTheta, 5.0);
 }
 
 void main() {
@@ -55,7 +52,7 @@ void main() {
     // two match in brightness under identical sun/ambient conditions.
     vec3 F = F_Schlick(max(dot(H, viewDir), 0.0), vec3(0.04));
     vec3 kD = vec3(1.0) - F;
-    vec3 diffuse = kD * albedo / 3.14159265;
+    vec3 diffuse = kD * albedo / PI;
 
     vec3 ambient = irradiance * albedo * ambientStrength;
     vec3 direct = diffuse * sunColor * NdotL;

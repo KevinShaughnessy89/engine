@@ -8,8 +8,8 @@
 class KeyHandling;
 
 // Owns WASD + mouse-look input. WASD drives the camera's deltaPos in FREE or the character's
-// deltaPos in FIXED, never both. Mouse-look always turns the camera; it only turns the character
-// (via its own decoupled yaw) while FIXED.
+// deltaPos in first and third person, never both. Mouse-look always turns the camera; it only turns the character
+// (via its own decoupled yaw) in those modes.
 class MovementController : public KeyObserver, public MouseObserver {
     std::unordered_map<int, std::function<void(double)>> movementKeyBindings;
     std::unordered_map<int, std::function<void()>> keyEventBindings;
@@ -27,7 +27,7 @@ class MovementController : public KeyObserver, public MouseObserver {
     void moveLeft(double deltaTime);
     void moveRight(double deltaTime);
     void toggleMovementState();
-    void toggleFreelook();
+    void cycleCameraMode();
     void setYaw(float radians);
     void setPitch(float radians);
 

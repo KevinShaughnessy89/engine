@@ -56,6 +56,8 @@ void ChunkModel::initialize(int collisionChunks, int renderOnlyChunks) {
         2 * (TerrainConfig::renderRadius + 2) * (TerrainConfig::triangleCount + 3),
         static_cast<float>(TerrainConfig::gridSize) / TerrainConfig::triangleCount);
 
+    heightBuffer.init(normalMapBuffer.bufferSize, normalMapBuffer.texelSize);
+
     verticesPerChunk_lod0 = (TerrainConfig::triangleCount + 1) * (TerrainConfig::triangleCount + 1);
     int lod1Side = TerrainConfig::triangleCount / TerrainConfig::lod1Stride + 1;
     int lod2Side = TerrainConfig::triangleCount / TerrainConfig::lod2Stride + 1;
@@ -134,15 +136,11 @@ void ChunkModel::initialize(int collisionChunks, int renderOnlyChunks) {
         std::make_unique<TextureDataArray2D>("terrain_normal", 4, "textureNormalArray");
 
     std::string rootPath = Config::ProjectRootDir + "/" + AssetFilePath::terrainTextures;
-    // terrainDiffuseMapArray->loadTexture(rootPath + "/terrain_diffuse.png");
-    terrainDiffuseMapArray->loadTexture(rootPath + "/forest_diffuse.png");
-    terrainDiffuseMapArray->loadTexture(rootPath + "/rock_wall_diffuse.png");
-    terrainDiffuseMapArray->loadTexture(rootPath + "/mossy_diffuse.png");
-
-    // terrainNormalMapArray->loadTexture(rootPath + "/data_terrain_normal.png");
-    terrainNormalMapArray->loadTexture(rootPath + "/data_forest_normal.png");
-    terrainNormalMapArray->loadTexture(rootPath + "/data_rock_wall_normal.png");
-    terrainNormalMapArray->loadTexture(rootPath + "/data_mossy_normal.png");
+    // Order must match the layer constants in terrain.frag: grass, dirt, scree, rock.
+    for (const char* layer : {"terrain", "forest", "rockyincline", "rock_wall"}) {
+        terrainDiffuseMapArray->loadTexture(rootPath + "/" + layer + "_diffuse.png");
+        terrainNormalMapArray->loadTexture(rootPath + "/data_" + layer + "_normal.png");
+    }
 
     // Todo: put all other map types into a texture array
     Texture* displacementMap = Textures.getTexture("data_terrain_displacement");
@@ -150,6 +148,8 @@ void ChunkModel::initialize(int collisionChunks, int renderOnlyChunks) {
 
     normalMapBufferTexture = std::make_unique<Texture2D>(normalMapBuffer.getTextureID(),
                                                           "normalMapBuffer", "normalMapBuffer");
+    heightBufferTexture = std::make_unique<Texture2D>(heightBuffer.getTextureID(), "heightBuffer",
+                                                      "heightBuffer");
 
     textures = {terrainDiffuseMapArray.get(), terrainNormalMapArray.get(), displacementMap};
 }

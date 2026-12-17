@@ -25,6 +25,7 @@
 #include "rendering/DebugState.hpp"
 #include "rendering/DisplayManager.hpp"
 #include "rendering/DisplayState.hpp"
+#include "rendering/GrassRenderer.hpp"
 #include "rendering/InstancedModel.hpp"
 #include "rendering/Model.hpp"
 #include "rendering/ModelLoader.hpp"
@@ -241,6 +242,7 @@ void Renderer::getBatches(
 
     {
         ZoneScopedN("getBatches: Renderable cull");
+        entt::entity hiddenEntity = CameraController::hiddenEntity();
         for (auto entity : view1) {
             auto& t = view1.get<Renderable>(entity);
             // Sun/Skybox are positioned via a dynamic transform in UniformUpdater rather than the
@@ -256,6 +258,7 @@ void Renderer::getBatches(
             } else {
                 t.shouldRender = true;
             }
+            if (entity == hiddenEntity) t.shouldRender = false;
             DebugState::LayerRenderStats& stats = DebugState::layerRenderStats[t.layer];
             stats.submitted++;
             if (t.shouldRender) stats.rendered++;
@@ -309,6 +312,15 @@ void Renderer::renderBatches(double deltaTime) {
 
     DebugState::layerRenderStats.clear();
 
+    // First, because the shadow and occlusion passes draw the same pose as the main one.
+    AnimationRenderer::updateAnimationState(deltaTime, boneSSBO);
+
+    {
+        ZoneScopedN("renderBatches: sky lighting");
+        TracyGpuZone("sky lighting");
+        imageBasedLighting.update();
+    }
+
     {
         ZoneScopedN("renderBatches: shadow pass");
         TracyGpuZone("shadow pass");
@@ -350,8 +362,13 @@ void Renderer::renderBatches(double deltaTime) {
 
         ShaderProgram* shader = useShader(currentBatch.shaderType);
 
-        if (currentBatch.layer == RenderLayer::Animated) {
-            AnimationRenderer::updateAnimationState(deltaTime, boneSSBO);
+        if (currentBatch.layer == RenderLayer::Grass) {
+            for (auto terrain : batches[RenderLayer::Terrain]) {
+                UniformUpdater::updateUniforms(shader, terrain);
+                UniformUpdater::updateTextureUniform(shader, terrain);
+                GLState::applyState(currentBatch.layer, GLStateFlags::forLayer(currentBatch.layer));
+                GrassRenderer::render(shader, *this);
+            }
         }
 
         for (auto entity : renderableEntities) {
@@ -371,7 +388,7 @@ void Renderer::renderBatches(double deltaTime) {
                     UniformUpdater::updateNormalMapUniform(shader, *mesh);
                     UniformUpdater::updateSpecularMapUniform(shader, *mesh);
                     UniformUpdater::updateEmissiveMapUniform(shader, *mesh);
-                    UniformUpdater::updateShininessMapUniform(shader, *mesh);
+                    UniformUpdater::updateMaterialUniforms(shader, *mesh);
                     mesh->render(shader, TextureState::firstFreeTextureID);
                 }
             } else {
@@ -393,12 +410,16 @@ void Renderer::renderBatches(double deltaTime) {
                 for (auto& mesh : renderData.model->meshes) {
                     UniformUpdater::updateNormalMapUniform(shader, mesh);
                     UniformUpdater::updateAlphaMapUniform(shader, mesh);
+                    UniformUpdater::updateAlphaCutoutUniform(shader, mesh);
+                    UniformUpdater::updateMaterialUniforms(shader, mesh);
                     if (mesh.hasAlphaMap) {
                         GLState::setDepthMask(false);
                         GLState::setCullFace(false);
+                    } else if (mesh.isAlphaCutout) {
+                        GLState::setCullFace(false);
                     }
                     mesh.render(shader, TextureState::firstFreeTextureID);
-                    if (mesh.hasAlphaMap) {
+                    if (mesh.hasAlphaMap || mesh.isAlphaCutout) {
                         GLState::setDepthMask(true);
                         GLState::setCullFace(true);
                     }
@@ -490,6 +511,7 @@ void Renderer::initializeAxisLines() {
 
 void Renderer::drawAxisLines(ShaderProgram* shader) {
     shader->setMat4("model", glm::mat4(1.0f));
+    shader->setBool("useDiffuseMap", false);
     glBindVertexArray(axisVAO);
 
     shader->setVec3("tint", glm::vec3(1.0f, 0.0f, 0.0f));

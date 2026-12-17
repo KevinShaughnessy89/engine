@@ -18,5 +18,5 @@ struct ViewState {
     glm::vec3 position{0.0f};
     glm::vec3 deltaPos{0.0f};  // per-frame requested movement; written by MovementController,
                                // consumed and reset by CameraController::update
-    float speed = 4000.f;
+    float speed = 100.0f;
 };

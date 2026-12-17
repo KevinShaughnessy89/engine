@@ -6,27 +6,7 @@
 class ComputeShader : public ShaderProgram {
    public:
     ComputeShader(const std::string& path) {
-        std::string computeCode;
-        std::ifstream cShaderFile;
-        // ensure ifstream objects can throw exceptions:
-        cShaderFile.exceptions(std::ifstream::failbit | std::ifstream::badbit);
-        try {
-            // open files
-            cShaderFile.open(Config::ProjectRootDir + "/" + path);
-            std::stringstream cShaderStream;
-            // read file's buffer contents into streams
-            cShaderStream << cShaderFile.rdbuf();
-            // close file handlers
-            cShaderFile.close();
-            // convert stream into string
-            computeCode = cShaderStream.str();
-            // if geometry shader path is present, also load a geometry shader
-
-        } catch (std::ifstream::failure& e) {
-            std::cout << "ERROR::SHADER::FILE_NOT_SUCCESSFULLY_READ: " << e.what()
-                      << strerror(errno) << std::endl;
-        }
-
+        std::string computeCode = loadSource(path);
         const char* cShaderCode = computeCode.c_str();
 
         GLuint compute = glCreateShader(GL_COMPUTE_SHADER);

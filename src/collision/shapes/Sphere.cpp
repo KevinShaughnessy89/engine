@@ -9,6 +9,7 @@
 #include "collision/shapes/Ray.hpp"
 #include "collision/shapes/Triangle.hpp"
 #include "collision/shapes/contact/SphereContactDetails.hpp"
+#include "collision/shapes/geometry/BoxGeometry.hpp"
 #include "collision/shapes/geometry/GeometryObject.hpp"
 #include "collision/shapes/geometry/PlaneGeometry.hpp"
 #include "collision/shapes/geometry/SphereGeometry.hpp"
@@ -85,50 +86,8 @@ CollisionResult Sphere::collideWithTriangle(const SphereData& s, const TriangleD
 
 CollisionResult Sphere::collideWithOBB(const SphereData& s, const OBBData& o) {
     CollisionResult result;
-
-    glm::vec3 closestPoint = o.currentCorners[0];
-    float minDistSq = std::numeric_limits<float>::max();
-
-    // Check vertices
-    for (const auto& corner : o.currentCorners) {
-        float distSq = glm::distance2(s.currentCenter, corner);
-        if (distSq < minDistSq) {
-            minDistSq = distSq;
-            closestPoint = corner;
-        }
-    }
-
-    // Check edges
-    for (int i = 0; i < 4; ++i) {
-        glm::vec3 edgePoint = GeometryObject::closestPointOnLine(
-            s.currentCenter, o.currentCorners[i], o.currentCorners[(i + 1) % 4]);
-        float distSq = glm::distance2(s.currentCenter, edgePoint);
-        if (distSq < minDistSq) {
-            minDistSq = distSq;
-            closestPoint = edgePoint;
-        }
-
-        edgePoint = GeometryObject::closestPointOnLine(s.currentCenter, o.currentCorners[i],
-                                                       o.currentCorners[i + 4]);
-        distSq = glm::distance2(s.currentCenter, edgePoint);
-        if (distSq < minDistSq) {
-            minDistSq = distSq;
-            closestPoint = edgePoint;
-        }
-
-        edgePoint = GeometryObject::closestPointOnLine(s.currentCenter, o.currentCorners[i + 4],
-                                                       o.currentCorners[((i + 1) % 4) + 4]);
-        distSq = glm::distance2(s.currentCenter, edgePoint);
-        if (distSq < minDistSq) {
-            minDistSq = distSq;
-            closestPoint = edgePoint;
-        }
-    }
-
-    if (minDistSq <= s.radius * s.radius) {
-        result.collided = true;
-    }
-
+    glm::vec3 closest = BoxGeometry::getClosestPointOnOBB(o, s.currentCenter);
+    result.collided = glm::distance2(closest, s.currentCenter) <= s.radius * s.radius;
     return result;
 }
 
@@ -199,7 +158,24 @@ CollisionResult Sphere::collideWithConvexHull(const ShapeData& sphere, const Sha
 void Sphere::populateContactManifoldWithOBB(const SphereData& s, const OBBData& o,
                                             ContactManifold& manifold,
                                             const CollisionResult& result) {
-    // Implementation
+    glm::vec3 closest = BoxGeometry::getClosestPointOnOBB(o, s.currentCenter);
+    glm::vec3 toBox = closest - s.currentCenter;
+    float distance = glm::length(toBox);
+    if (distance > 1e-6f) {
+        manifold.addContactPoint(closest, toBox / distance, s.radius - distance);
+        return;
+    }
+
+    // The ball's center is inside the box, so push it out through the nearest face.
+    int axis = 0;
+    float nearest = std::numeric_limits<float>::max();
+    glm::vec3 offset = s.currentCenter - o.currentCenter;
+    for (int i = 0; i < 3; i++) {
+        float depth = o.halfExtents[i] - std::abs(glm::dot(offset, o.currentAxes[i]));
+        if (depth < nearest) nearest = depth, axis = i;
+    }
+    float side = glm::dot(offset, o.currentAxes[axis]) < 0.0f ? -1.0f : 1.0f;
+    manifold.addContactPoint(s.currentCenter, -side * o.currentAxes[axis], s.radius + nearest);
 }
 
 void Sphere::populateContactManifoldWithTriangle(const SphereData& s, const TriangleData& t,

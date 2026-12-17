@@ -16,6 +16,12 @@ struct ClipmapFormat<glm::vec2> {
     static constexpr GLenum format = GL_RG;
 };
 
+template <>
+struct ClipmapFormat<glm::vec3> {
+    static constexpr GLenum internalFormat = GL_RGB32F;
+    static constexpr GLenum format = GL_RGB;
+};
+
 template <typename T>
 struct Clipmap {
    public:
@@ -40,3 +46,4 @@ struct Clipmap {
 
 extern template struct Clipmap<float>;
 extern template struct Clipmap<glm::vec2>;
+extern template struct Clipmap<glm::vec3>;

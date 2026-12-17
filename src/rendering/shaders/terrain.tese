@@ -5,6 +5,7 @@ layout(triangles, fractional_odd_spacing, ccw) in;
 out vec3 teNormal;
 out vec3 teWorldPos;
 out float teViewSpaceDepth;
+out float teSkyVisibility;
 out vec3 teTangent;
 out vec3 teBitangent;
 
@@ -14,7 +15,8 @@ out vec3 teBitangent;
 uniform sampler2D normalMapBuffer;
 uniform sampler2D textureDisplacement;
 float displacementScale = 0.40;  // Adjust this value to control the height of the displacement
-float displacementMidLevel = 0.5;
+// The displacement texture's average, so bumps don't shift the ground off the collision height.
+float displacementMidLevel = 0.372;
 float tileScale = 4.0;  // must match gbufferTerrain.tese (terrain.frag tiles separately)
 
 uniform mat4 model;
@@ -25,8 +27,14 @@ uniform float normalMapBufferSize;  // normalMapBuffer's actual texel dimension 
 uniform float chunkWorldSize;       // TerrainConfig::gridSize, set from C++ each frame
 uniform float lod2Stride;           // TerrainConfig::lod2Stride: LOD2 vertex spacing in cells
 
+// Normal XZ, then sky visibility.
+vec3 bakedSurface(vec2 worldXZ) {
+    // Texel centers sit on the grid vertices, hence the half-texel shift.
+    return texture(normalMapBuffer, (worldXZ / worldTexelSize + 0.5) / normalMapBufferSize).rgb;
+}
+
 vec3 normalAt(vec2 worldXZ) {
-    vec2 xz = texture(normalMapBuffer, worldXZ / (worldTexelSize * normalMapBufferSize)).rg;
+    vec2 xz = bakedSurface(worldXZ).xy;
     return vec3(xz.x, sqrt(max(0.0, 1.0 - xz.x * xz.x - xz.y * xz.y)), xz.y);
 }
 
@@ -86,6 +94,7 @@ void main() {
 
     teNormal = normal;
     teWorldPos = worldPosition.xyz;
+    teSkyVisibility = bakedSurface(worldXZ).z;
     teViewSpaceDepth = -(view * worldPosition).z;
     teTangent = tangent;
     teBitangent = bitangent;

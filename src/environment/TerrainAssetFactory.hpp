@@ -9,6 +9,7 @@
 #include "common/PairHash.hpp"
 #include "core/Config.hpp"
 #include "environment/TerrainConfig.hpp"
+#include "environment/TreeSpecies.hpp"
 #include "rendering/ShaderProgram.hpp"
 
 class InstancedModel;
@@ -25,7 +26,7 @@ struct ImposterBaker {
 
     // Baking runs from EnvironmentManager::init(), before SunState is populated and before
     // Display.init() generates the IBL irradiance map, so the full PBR instancedModel shader
-    // (which reads sunColor/ambientStrength/irradianceMap/lightPos) isn't usable here -- those
+    // (which reads sunColor/ambientStrength/irradianceMap/sunPosition) isn't usable here -- those
     // uniforms would all still be at their GL-default zero. This shader just unlit-samples
     // textureDiffuse with the same alpha cutout the real shader uses, so the baked atlas is the
     // plain albedo rather than solid black.
@@ -44,9 +45,12 @@ struct ImposterBaker {
 class TerrainAssetFactory {
    public:
     ImposterBaker baker;
-    InstancedModel* pineImposterModel = nullptr;
-    InstancedModel* birchImposterModel = nullptr;
-    glm::vec3 imposterCenterOffset[2] = {glm::vec3(0.0f), glm::vec3(0.0f)};
+    std::vector<TreeSpecies> treeSpecies = {
+        {"trees", 0, "tree_imposter_0"},
+        {"treePack", 0, "tree_imposter_pack_01_1"},
+        {"treePack", 1, "tree_imposter_pack_02_2"},
+        {"treePack", 2, "tree_imposter_pack_03_1"},
+    };
 
     void generateTreePlacements(std::unordered_map<glm::ivec2, std::unique_ptr<CollisionShapeGrid>,
                                                    PairHash_1>& chunkCollisionGrid);
@@ -55,6 +59,6 @@ class TerrainAssetFactory {
    private:
     std::vector<std::unique_ptr<InstancedModel>> imposterModels;
 
-    InstancedModel* createTreeImposter(const std::string& modelName, int index,
-                                       const std::string& imposterName);
+    void createTreeImposter(TreeSpecies& species);
+    static void measureTrunk(TreeSpecies& species);
 };

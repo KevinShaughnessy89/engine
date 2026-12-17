@@ -258,6 +258,50 @@ float generateOctaveNoiseSmooth(float x, float z, float octaves, float baseFrequ
     return maxValue > 0.0f ? total / maxValue : 0.0f;
 }
 
+std::vector<float> skyVisibility(const std::vector<float>& heightMap, int size, int margin) {
+    constexpr int directionCount = 16;
+    // Steps widen with distance, because far terrain has to be big to rise above the near slopes.
+    constexpr int steps[] = {1, 2, 3, 4, 6, 8, 12, 16, 24, 32, SKY_VISIBILITY_REACH};
+    float cellSize = static_cast<float>(TerrainConfig::gridSize) / TerrainConfig::triangleCount;
+
+    struct Sample {
+        int offset;
+        float inverseDistance;
+    };
+    std::vector<Sample> samples;
+    for (int direction = 0; direction < directionCount; direction++) {
+        float angle = glm::two_pi<float>() * direction / directionCount;
+        for (int step : steps) {
+            int x = static_cast<int>(std::lround(step * std::cos(angle)));
+            int z = static_cast<int>(std::lround(step * std::sin(angle)));
+            float distance = cellSize * std::sqrt(static_cast<float>(x * x + z * z));
+            samples.push_back({z * size + x, 1.0f / distance});
+        }
+    }
+
+    int outSize = size - 2 * margin;
+    std::vector<float> visibility(outSize * outSize);
+    for (int z = 0; z < outSize; z++) {
+        for (int x = 0; x < outSize; x++) {
+            int center = (z + margin) * size + x + margin;
+            float blocked = 0.0f;
+            auto sample = samples.begin();
+            for (int direction = 0; direction < directionCount; direction++) {
+                float horizonSlope = 0.0f;
+                for (size_t i = 0; i < std::size(steps); i++, ++sample) {
+                    float rise = heightMap[center + sample->offset] - heightMap[center];
+                    horizonSlope = std::max(horizonSlope, rise * sample->inverseDistance);
+                }
+                // The share of light blocked by a horizon at angle h is sin^2(h), which counts sky
+                // near the horizon for less because it strikes the ground at a shallow angle.
+                blocked += horizonSlope * horizonSlope / (1.0f + horizonSlope * horizonSlope);
+            }
+            visibility[z * outSize + x] = 1.0f - blocked / directionCount;
+        }
+    }
+    return visibility;
+}
+
 float bilerpHeightAt(const std::vector<float>& heightMap, int size, float x, float z, int minX,
                      int minZ) {
     // Chunk heightmaps sample every gridSize/triangleCount units, with a 1-sample border row at

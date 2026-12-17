@@ -67,6 +67,12 @@ struct ManifoldVisitor {
     ContactManifold& manifold;
     const CollisionResult& result;
 
+    // Normals have to point from the manifold's first body to its second, so they're turned around
+    // wherever the shapes are passed on in the opposite order.
+    void flipNormals() const {
+        for (ContactPoint& contact : manifold.contacts) contact.normal = -contact.normal;
+    }
+
     void operator()(const SphereData& a, const SphereData& b) const {
         Sphere::populateContactManifoldWithSphere(a, b, manifold, result);
     }
@@ -81,6 +87,7 @@ struct ManifoldVisitor {
     }
     void operator()(const OBBData& a, const SphereData& b) const {
         Sphere::populateContactManifoldWithOBB(b, a, manifold, result);
+        flipNormals();
     }
     void operator()(const TriangleData& a, const TriangleData& b) const {
         Triangle::populateContactManifoldWithTriangle(a, b, manifold, result);
@@ -99,12 +106,14 @@ struct ManifoldVisitor {
     }
     void operator()(const SphereData& a, const CapsuleData& b) const {
         Capsule::populateContactManifoldWithSphere(b, a, manifold, result);
+        flipNormals();
     }
     void operator()(const CapsuleData& a, const OBBData& b) const {
         Capsule::populateContactManifoldWithOBB(a, b, manifold, result);
     }
     void operator()(const OBBData& a, const CapsuleData& b) const {
         Capsule::populateContactManifoldWithOBB(b, a, manifold, result);
+        flipNormals();
     }
     void operator()(const CapsuleData& a, const TriangleData& b) const {
         // Placeholder for capsule-triangle contact manifold population

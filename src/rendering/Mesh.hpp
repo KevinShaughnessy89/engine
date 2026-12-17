@@ -26,7 +26,12 @@ class Mesh {
         this->hasNormalMap = other.hasNormalMap;
         this->hasSpecularMap = other.hasSpecularMap;
         this->hasEmissiveMap = other.hasEmissiveMap;
-        this->hasShininessMap = other.hasShininessMap;
+        this->hasDiffuseMap = other.hasDiffuseMap;
+        this->baseColor = other.baseColor;
+        this->hasRoughnessMap = other.hasRoughnessMap;
+        this->hasMetallicMap = other.hasMetallicMap;
+        this->roughness = other.roughness;
+        this->metalness = other.metalness;
     }
     Mesh& operator=(const Mesh&) = delete;
     Mesh(Mesh&& other) noexcept
@@ -41,7 +46,12 @@ class Mesh {
           hasNormalMap(other.hasNormalMap),
           hasSpecularMap(other.hasSpecularMap),
           hasEmissiveMap(other.hasEmissiveMap),
-          hasShininessMap(other.hasShininessMap) {
+          hasDiffuseMap(other.hasDiffuseMap),
+          baseColor(other.baseColor),
+          hasRoughnessMap(other.hasRoughnessMap),
+          hasMetallicMap(other.hasMetallicMap),
+          roughness(other.roughness),
+          metalness(other.metalness) {
         other.VAO = 0;
         other.VBO = 0;
         other.EBO = 0;
@@ -63,7 +73,12 @@ class Mesh {
             hasNormalMap = other.hasNormalMap;
             hasSpecularMap = other.hasSpecularMap;
             hasEmissiveMap = other.hasEmissiveMap;
-            hasShininessMap = other.hasShininessMap;
+            hasDiffuseMap = other.hasDiffuseMap;
+            baseColor = other.baseColor;
+            hasRoughnessMap = other.hasRoughnessMap;
+            hasMetallicMap = other.hasMetallicMap;
+            roughness = other.roughness;
+            metalness = other.metalness;
 
             // Reset other so it won't delete our resources
             other.VAO = 0;
@@ -84,11 +99,11 @@ class Mesh {
     void setCube();
     void render(ShaderProgram* shader, int firstFreeTextureId = 0, bool bindTextures = true);
     void setUseTriangleStrips(bool value) { this->useTriangleStrips = value; }
+    static bool hasDiffuseMapTexture(const std::vector<Texture*>& textures);
     static bool hasNormalMapTexture(const std::vector<Texture*>& textures);
     static bool hasAlphaMapTexture(const std::vector<Texture*>& textures);
     static bool hasSpecularMapTexture(const std::vector<Texture*>& textures);
     static bool hasEmissiveMapTexture(const std::vector<Texture*>& textures);
-    static bool hasShininessMapTexture(const std::vector<Texture*>& textures);
     std::vector<glm::vec4> getPositions();
     std::vector<glm::vec3> getNormals();
     std::vector<glm::vec2> getTexCoords();
@@ -106,7 +121,13 @@ class Mesh {
     bool hasNormalMap = false;
     bool hasSpecularMap = false;
     bool hasEmissiveMap = false;
-    bool hasShininessMap = false;
+    bool hasDiffuseMap = false;
+    glm::vec3 baseColor = glm::vec3(1.0f);  // the whole color when there's no diffuse map
+    bool hasRoughnessMap = false;
+    bool hasMetallicMap = false;
+    // Multiply the maps when there are any, like glTF's factors.
+    float roughness = 0.6f;
+    float metalness = 0.0f;
 
     void cleanUp();
 };

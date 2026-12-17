@@ -8,5 +8,6 @@
 struct CameraState {
     CameraMode cameraMode = CameraMode::FREE;
     bool modeChangedFlag = false;
-    entt::entity targetEntity = entt::null;  // followed in FIXED mode, e.g. CharacterController::activeCharacter
+    // Followed in first and third person, e.g. CharacterController::activeCharacter.
+    entt::entity targetEntity = entt::null;
 };

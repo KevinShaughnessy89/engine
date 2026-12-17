@@ -7,6 +7,8 @@
 #include "components/rendering/ViewState.hpp"
 #include "core/Core.hpp"
 #include "entt-main/src/entt/entt.hpp"
+#include "rendering/DisplayManager.hpp"
+#include "rendering/DisplayState.hpp"
 
 entt::entity CameraController::activeCamera = entt::null;
 
@@ -30,17 +32,21 @@ void CameraController::updateOrientation() {
     view.up = glm::normalize(glm::cross(view.right, view.forward));
 }
 
-// FIXED trails the target's KinematicBody; FREE integrates ViewState.deltaPos with no collision.
+// FREE integrates ViewState.deltaPos with no collision; the other modes follow the target.
 void CameraController::updatePosition() {
     auto& camState = Registry.get<CameraState>(activeCamera);
     auto& view = Registry.get<ViewState>(activeCamera);
 
-    if (camState.cameraMode == CameraMode::FIXED && camState.targetEntity != entt::null) {
-        auto& targetBody = Registry.get<KinematicBody>(camState.targetEntity);
-        view.position = targetBody.position - view.forward * CameraConstants::thirdPersonDistance +
-                        CameraConstants::WORLD_UP_AXIS * CameraConstants::thirdPersonHeight;
-    } else {
+    if (camState.cameraMode == CameraMode::FREE || camState.targetEntity == entt::null) {
         view.position += view.deltaPos;
+    } else {
+        const glm::vec3& feet = Registry.get<KinematicBody>(camState.targetEntity).position;
+        if (camState.cameraMode == CameraMode::FIRST_PERSON) {
+            view.position = feet + CameraConstants::WORLD_UP_AXIS * CameraConstants::eyeHeight;
+        } else {
+            view.position = feet - view.forward * CameraConstants::thirdPersonDistance +
+                            CameraConstants::WORLD_UP_AXIS * CameraConstants::thirdPersonHeight;
+        }
     }
     view.deltaPos = glm::vec3(0.0f);
 
@@ -54,15 +60,30 @@ void CameraController::init() {
     activeCamera = cameraEntity;
 }
 
-void CameraController::toggleFreelook() {
-    auto& state = Registry.get<CameraState>(CameraController::activeCamera);
+void CameraController::cycleMode() {
+    auto& state = Registry.get<CameraState>(activeCamera);
+    switch (state.cameraMode) {
+        case CameraMode::FREE:
+            state.cameraMode = CameraMode::THIRD_PERSON;
+            break;
+        case CameraMode::THIRD_PERSON:
+            state.cameraMode = CameraMode::FIRST_PERSON;
+            break;
+        case CameraMode::FIRST_PERSON:
+            state.cameraMode = CameraMode::FREE;
+            break;
+    }
     state.modeChangedFlag = true;
 
-    if (state.cameraMode == CameraMode::FIXED) {
-        state.cameraMode = CameraMode::FREE;
-        std::cout << "cameraMode " << "CameraMode::FREE" << std::endl;
-    } else {
-        std::cout << "cameraMode " << "CameraMode::FIXED" << std::endl;
-        state.cameraMode = CameraMode::FIXED;
-    }
+    // Up close a 1 m near plane cuts through whatever the character is standing against. The other
+    // modes keep it because a nearer one makes distant surfaces flicker.
+    DisplayState::nearPlane = state.cameraMode == CameraMode::FIRST_PERSON ? 0.2f : 1.0f;
+    Display.updatePerspectiveMatrix();
+    std::cout << "Camera mode: " << cameraModeToString(state.cameraMode) << std::endl;
+}
+
+entt::entity CameraController::hiddenEntity() {
+    const auto& state = Registry.get<CameraState>(activeCamera);
+    if (state.cameraMode == CameraMode::FIRST_PERSON) return state.targetEntity;
+    return entt::null;
 }

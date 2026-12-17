@@ -16,7 +16,8 @@ enum class ShaderType {
     ShadowDepth,
     InstancedShadowDepth,
     InstancedModel,
-    ImposterModel
+    ImposterModel,
+    Grass
 };
 
 inline ShaderType shaderTypeFromString(const std::string& typeStr) {
@@ -33,6 +34,7 @@ inline ShaderType shaderTypeFromString(const std::string& typeStr) {
     if (typeStr == "ShadowDepth") return ShaderType::ShadowDepth;
     if (typeStr == "InstancedModel") return ShaderType::InstancedModel;
     if (typeStr == "ImposterModel") return ShaderType::ImposterModel;
+    if (typeStr == "Grass") return ShaderType::Grass;
 
     std::cout << "Cannot find shader " << typeStr << std::endl;
     return ShaderType::Model;

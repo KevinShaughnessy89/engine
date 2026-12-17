@@ -35,6 +35,9 @@ class InstancedMesh : public Mesh {
     std::string material;
     bool hasNormalMap = false;
     bool hasAlphaMap = false;
+    // Flat leaf cards shaped by the diffuse texture's alpha: seen from both sides, and opaque
+    // wherever they aren't cut away.
+    bool isAlphaCutout = false;
 
     std::vector<MeshVertex> instancedVertices;
     std::vector<InstancedMeshVertex> instancedBufferData;

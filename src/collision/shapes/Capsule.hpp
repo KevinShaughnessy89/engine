@@ -3,6 +3,7 @@
 #include "collision/CollisionResult.hpp"
 #include "collision/ContactManifold.hpp"
 #include "components/collision/ShapeData.hpp"
+#include "geometry/BoxGeometry.hpp"
 #include "geometry/GeometryObject.hpp"
 
 class Capsule {
@@ -16,13 +17,16 @@ class Capsule {
         capsuleData.height = geometricData.max.y - geometricData.min.y;
     }
 
+    // From the center to where the rounded ends begin. height includes those ends.
+    static float halfSegment(const CapsuleData& capsule) {
+        return std::max(0.5f * capsule.height - capsule.radius, 0.001f);
+    }
+
     static CollisionResult intersectWithSphere(const CapsuleData& capsule,
                                                const SphereData& sphere) {
-        glm::vec3 segmentA = capsule.currentCenter + capsule.axis * (capsule.height / 2.f);
-        glm::vec3 segmentB = capsule.currentCenter - capsule.axis * (capsule.height / 2.f);
-
-        glm::vec3 closest =
-            GeometryObject::closestPointOnLine(sphere.currentCenter, segmentA, segmentB);
+        glm::vec3 segment = capsule.axis * halfSegment(capsule);
+        glm::vec3 closest = GeometryObject::closestPointOnLine(
+            sphere.currentCenter, capsule.currentCenter + segment, capsule.currentCenter - segment);
 
         glm::vec3 delta = sphere.currentCenter - closest;
         float distanceSq = glm::dot(delta, delta);
@@ -54,11 +58,32 @@ class Capsule {
     }
 
     static CollisionResult intersectWithOBB(const CapsuleData& capsule, const OBBData& obb) {
-        // Implement capsule-OBB intersection logic here
-        // This is a placeholder for the actual implementation
         CollisionResult result;
-        // Perform intersection test and populate result accordingly
+        glm::vec3 onAxis = capsule.currentCenter + capsule.axis * nearestToBox(capsule, obb);
+        glm::vec3 onBox = BoxGeometry::getClosestPointOnOBB(obb, onAxis);
+        result.collided = glm::distance2(onAxis, onBox) < capsule.radius * capsule.radius;
         return result;
+    }
+
+    // The point on the capsule's axis nearest to the box, as a distance along it from the center.
+    // Moving along the axis, the distance to the box only falls and then rises, so a ternary
+    // search finds the lowest point.
+    static float nearestToBox(const CapsuleData& capsule, const OBBData& obb) {
+        auto distanceAt = [&](float t) {
+            glm::vec3 point = capsule.currentCenter + capsule.axis * t;
+            return glm::distance2(point, BoxGeometry::getClosestPointOnOBB(obb, point));
+        };
+        float high = halfSegment(capsule);
+        float low = -high;
+        for (int i = 0; i < 24; i++) {
+            float third = (high - low) / 3.0f;
+            if (distanceAt(low + third) < distanceAt(high - third)) {
+                high -= third;
+            } else {
+                low += third;
+            }
+        }
+        return 0.5f * (low + high);
     }
 
     static void populateContactManifoldWithSphere(const CapsuleData& capsule,
@@ -72,13 +97,35 @@ class Capsule {
     static void populateContactManifoldWithOBB(const CapsuleData& capsule, const OBBData& obb,
                                                ContactManifold& manifold,
                                                const CollisionResult& result) {
-        // Implement contact manifold population logic for capsule-OBB collision
-        // This is a placeholder for the actual implementation
+        // Besides the nearest point, try both ends of the stretch beside the box, so that a side
+        // lying flat against the capsule is held in two places and doesn't swivel.
+        float reach = BoxGeometry::extentAlong(obb, capsule.axis);
+        float boxCenter = glm::dot(obb.currentCenter - capsule.currentCenter, capsule.axis);
+        float limit = halfSegment(capsule);
+        for (float t : {nearestToBox(capsule, obb), boxCenter - reach, boxCenter + reach}) {
+            glm::vec3 onAxis = capsule.currentCenter + capsule.axis * glm::clamp(t, -limit, limit);
+            glm::vec3 onBox = BoxGeometry::getClosestPointOnOBB(obb, onAxis);
+            glm::vec3 offset = onBox - onAxis;
+            float distance = glm::length(offset);
+            if (distance >= capsule.radius) continue;
+
+            // With the axis inside the box there's no direction to read, so push the centers apart
+            // sideways.
+            if (distance < 1e-5f) {
+                glm::vec3 between = obb.currentCenter - onAxis;
+                between -= glm::dot(between, capsule.axis) * capsule.axis;
+                float length = glm::length(between);
+                offset = length > 1e-5f ? between / length : glm::vec3(1.0f, 0.0f, 0.0f);
+                manifold.addContactPoint(onAxis, offset, capsule.radius);
+                continue;
+            }
+            manifold.addContactPoint(onBox, offset / distance, capsule.radius - distance);
+        }
     }
 
     static float getExtentAlongDirection(const CapsuleData& capsule, const glm::vec3& direction) {
         // Project the capsule's axis onto the direction vector
         return capsule.radius +
-               (capsule.height / 2.0f) * std::abs(glm::dot(capsule.axis, direction));
+               halfSegment(capsule) * std::abs(glm::dot(capsule.axis, direction));
     }
 };

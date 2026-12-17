@@ -25,6 +25,9 @@ struct ModelData {
     RenderLayer renderLayer;
     ModelType modelType;
     bool mergeSiblings = false;
+    bool flipUVs = true;
+    // Nodes to load from a multi-model file, each as its own model in this order; empty loads all.
+    std::vector<std::string> nodes;
     float forwardOffsetDegrees = 0.0f;
     std::vector<std::pair<std::string, std::string>> uniforms;
     std::vector<std::pair<std::string, std::string>> animations;
@@ -84,9 +87,8 @@ class ModelLoader {
                     std::vector<unsigned int>& indices, std::vector<Texture*>& textures,
                     std::string material, size_t materialIndex);
     std::vector<Texture*> loadMaterialTextures(aiMaterial* mat, const aiScene* scene,
-                                               aiTextureType type);
+                                               aiTextureType type, const std::string& modelName);
     Material extractMaterial(aiMaterial* material);
-    void loadEmbeddedTextures(const aiScene* scene, const std::string& namePrefix);
     Texture* createTextureFromEmbedded(const aiTexture* tex, unsigned int index,
                                        const std::string& namePrefix);
     template <typename ModelT>

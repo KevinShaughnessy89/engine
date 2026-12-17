@@ -2,11 +2,13 @@
 
 #include "collision/CollisionResult.hpp"
 #include "collision/ContactManifold.hpp"
+#include "collision/TrunkGrid.hpp"
 #include "collision/shapes/OBB.hpp"
 #include "collision/shapes/Sphere.hpp"
 #include "collision/shapes/Triangle.hpp"
 #include "components/collision/ShapeData.hpp"
 #include "components/physics/JustCreated.hpp"
+#include "components/physics/KinematicBody.hpp"
 #include "components/physics/PhysicsComponents.hpp"
 #include "core/CommandBuffer.hpp"
 #include "core/Core.hpp"
@@ -61,117 +63,151 @@ std::vector<ContactManifold> CollisionManager::checkIntersectionsFromCandidates(
     return results;
 }
 
-void CollisionManager::processHeightMapCollisions(std::vector<entt::entity> dynamicObjects,
-                                                  float duration) {
-    for (auto dynamicEntity : dynamicObjects) {
-        Position position = Registry.get<Position>(dynamicEntity);
-        ShapeData& dynamicShape = Registry.get<ShapeData>(dynamicEntity);
-
-        if (std::holds_alternative<TriangleData>(dynamicShape.data)) continue;
-
-        glm::vec3 currentCenter =
-            std::visit([](const auto& data) { return data.currentCenter; }, dynamicShape.data);
-        float footprintX =
-            std::visit(ExtentAlongDirectionVisitor{glm::vec3(1.0f, 0.0f, 0.0f)}, dynamicShape.data);
-        float footprintZ =
-            std::visit(ExtentAlongDirectionVisitor{glm::vec3(0.0f, 0.0f, 1.0f)}, dynamicShape.data);
-
-        glm::ivec2 minChunk =
-            GridHelper::worldToChunkIndex(currentCenter - glm::vec3(footprintX, 0.0f, footprintZ));
-        glm::ivec2 maxChunk =
-            GridHelper::worldToChunkIndex(currentCenter + glm::vec3(footprintX, 0.0f, footprintZ));
-
-        std::vector<uint32_t> triangleCandidates;
-        for (int cx = minChunk.x; cx <= maxChunk.x; ++cx) {
-            for (int cz = minChunk.y; cz <= maxChunk.y; ++cz) {
-                auto it = Chunks.chunkCollisionGrid.find(glm::ivec2(cx, cz));
-                if (it == Chunks.chunkCollisionGrid.end()) continue;
-
-                std::vector<uint32_t> local = it->second->getAdjacentTriangles(dynamicEntity);
-                triangleCandidates.insert(triangleCandidates.end(), local.begin(), local.end());
-            }
-        }
-        std::sort(triangleCandidates.begin(), triangleCandidates.end());
-        triangleCandidates.erase(std::unique(triangleCandidates.begin(), triangleCandidates.end()),
-                                 triangleCandidates.end());
-
-        bool touchingTerrain = false;
-        for (auto triangleId : triangleCandidates) {
-            const TriangleData& triangleData = Triangles.get(triangleId);
-
-            if (checkIntersection(dynamicShape, triangleData).collided) {
-                touchingTerrain = true;
-                break;
-            }
-        }
-
-        // Height/normal come from the owning chunk's baked heightmap; skip the entity entirely
-        // when its chunk isn't loaded, since there is no terrain to collide with yet.
+// Balls touch the ground at one point. Boxes touch it with whichever corners are below it, and
+// those off-center pushes are what tip a box over onto a face.
+static ContactManifold findTerrainContacts(entt::entity entity) {
+    ContactManifold manifold(entt::null, entity);
+    manifold.maxContacts = 8;
+    auto addContact = [&manifold](const glm::vec3& point, float radius) {
         float height;
-        if (!Chunks.sampleBakedHeight(currentCenter.x, currentCenter.z, height)) continue;
+        if (!Chunks.sampleBakedHeight(point.x, point.z, height)) return;
 
-        glm::vec3 normal = Chunks.sampleBakedNormal(currentCenter.x, currentCenter.z);
+        // Skips the costlier normal for anything clearly in the air.
+        if (point.y - radius > height + 2.0f * radius + 0.1f) return;
 
-        glm::vec3 terrainPoint(currentCenter.x, height, currentCenter.z);
+        glm::vec3 normal = Chunks.sampleBakedNormal(point.x, point.z);
+        float depth = radius - (point.y - height) * normal.y;
+        if (depth > 0.0f) manifold.addContactPoint(point - normal * radius, normal, depth);
+    };
 
-        float extentAlongNormal =
-            std::visit(ExtentAlongDirectionVisitor{normal}, dynamicShape.data);
+    const ShapeData& shape = Registry.get<ShapeData>(entity);
+    if (auto* sphere = std::get_if<SphereData>(&shape.data)) {
+        addContact(sphere->currentCenter, sphere->radius);
+    } else if (auto* box = std::get_if<OBBData>(&shape.data)) {
+        for (const glm::vec3& corner : box->currentCorners) addContact(corner, 0.0f);
+    }
+    return manifold;
+}
 
-        glm::vec3 contactPosition = currentCenter - normal * extentAlongNormal;
+static float boundingRadius(const ShapeData& shape) {
+    if (auto* box = std::get_if<OBBData>(&shape.data)) return glm::length(box->halfExtents);
+    return std::visit(ExtentAlongDirectionVisitor{glm::vec3(0.0f, 1.0f, 0.0f)}, shape.data);
+}
 
-        glm::vec3 distanceToCenter = currentCenter - terrainPoint;
+static glm::vec3 centerOf(const ShapeData& shape) {
+    return std::visit([](const auto& data) { return data.currentCenter; }, shape.data);
+}
 
-        float normalDistance = glm::dot(distanceToCenter, normal);
+// Adds a manifold if the capsule touches the entity. owner is null for trees.
+static void findCapsuleContacts(const CapsuleData& capsule, entt::entity owner, entt::entity entity,
+                                std::vector<ContactManifold>& manifolds) {
+    const ShapeData& shape = Registry.get<ShapeData>(entity);
+    ContactManifold manifold(owner, entity);
+    if (auto* sphere = std::get_if<SphereData>(&shape.data)) {
+        CollisionResult result = Capsule::intersectWithSphere(capsule, *sphere);
+        if (!result.collided) return;
+        Capsule::populateContactManifoldWithSphere(capsule, *sphere, manifold, result);
+    } else if (auto* box = std::get_if<OBBData>(&shape.data)) {
+        CollisionResult result = Capsule::intersectWithOBB(capsule, *box);
+        if (!result.collided) return;
+        Capsule::populateContactManifoldWithOBB(capsule, *box, manifold, result);
+    }
+    if (!manifold.contacts.empty()) manifolds.push_back(std::move(manifold));
+}
 
-        float penetrationDepth = extentAlongNormal - normalDistance;
+static constexpr float wakeSpeed = 0.2f;
 
-        if (touchingTerrain) {
-            glm::vec3 velBefore = Registry.get<Velocity>(dynamicEntity).linear;
+static void findCharacterContacts(const std::vector<entt::entity>& dynamicObjects,
+                                  std::vector<ContactManifold>& manifolds) {
+    for (auto [character, body] : Registry.view<KinematicBody>().each()) {
+        CapsuleData capsule = body.capsule();
+        bool isMoving = glm::length(body.velocity) > wakeSpeed;
+        for (auto entity : dynamicObjects) {
+            const ShapeData& shape = Registry.get<ShapeData>(entity);
+            float reach = 0.5f * capsule.height + boundingRadius(shape);
+            if (glm::distance2(capsule.currentCenter, centerOf(shape)) > reach * reach) continue;
 
-            contactResolver.resolveHeightMapCollision(contactPosition, normal, penetrationDepth,
-                                                      duration, dynamicEntity);
+            auto& sleep = Registry.get<Sleep>(entity);
+            if (isMoving) sleep.wake();
+            if (sleep.isAwake) findCapsuleContacts(capsule, character, entity, manifolds);
         }
     }
 }
 
+// Finds every touching pair that includes a body that's awake.
 std::vector<ContactManifold> CollisionManager::checkDynamicIntersections(
-    std::vector<entt::entity> dynamicObjects) {
+    const std::vector<entt::entity>& dynamicObjects) {
     std::vector<ContactManifold> results;
+    for (size_t i = 0; i < dynamicObjects.size(); i++) {
+        for (size_t j = i + 1; j < dynamicObjects.size(); j++) {
+            entt::entity a = dynamicObjects[i], b = dynamicObjects[j];
+            auto& sleepA = Registry.get<Sleep>(a);
+            auto& sleepB = Registry.get<Sleep>(b);
+            if (!sleepA.isAwake && !sleepB.isAwake) continue;
 
-    for (auto entityA : dynamicObjects) {
-        for (auto entityB : dynamicObjects) {
-            if (entityA == entityB) continue;
+            const ShapeData& shapeA = Registry.get<ShapeData>(a);
+            const ShapeData& shapeB = Registry.get<ShapeData>(b);
+            float reach = boundingRadius(shapeA) + boundingRadius(shapeB);
+            if (glm::distance2(centerOf(shapeA), centerOf(shapeB)) > reach * reach) continue;
 
-            ShapeData& shapeA = Registry.get<ShapeData>(entityA);
-            ShapeData& shapeB = Registry.get<ShapeData>(entityB);
+            // Anything moving this close wakes its neighbour, touching or not: it may be the
+            // support the neighbour was resting on. One that's still supported dozes off again.
+            if (glm::length(Registry.get<Velocity>(a).linear) > wakeSpeed ||
+                glm::length(Registry.get<Velocity>(b).linear) > wakeSpeed) {
+                sleepA.wake();
+                sleepB.wake();
+            }
 
             CollisionResult result = checkIntersection(shapeA, shapeB);
-            if (result.collided) {
-                results.push_back(populateManifold(shapeA, shapeB, result));
-            }
+            if (!result.collided) continue;
+
+            ContactManifold manifold(a, b);
+            std::visit(ManifoldVisitor{manifold, result}, shapeA.data, shapeB.data);
+            if (manifold.contacts.empty()) continue;
+
+            sleepA.isSupported = sleepB.isSupported = true;
+            results.push_back(std::move(manifold));
         }
     }
-
     return results;
 }
 
-void CollisionManager::processCollisions(float duration) {
-    auto view = Registry.view<Velocity, ShapeData>();
-
-    std::vector<entt::entity> dynamicObjects;
-
-    for (auto entity : view) {
-        if (Registry.all_of<JustCreated>(entity)) continue;
-        dynamicObjects.push_back(entity);
+void CollisionManager::processCollisions() {
+    auto view = Registry.view<Velocity, ShapeData, Sleep>(entt::exclude<JustCreated>);
+    std::vector<entt::entity> dynamicObjects(view.begin(), view.end());
+    for (auto entity : dynamicObjects) {
+        auto& sleep = Registry.get<Sleep>(entity);
+        if (sleep.isAwake) sleep.isSupported = false;
     }
 
-    processHeightMapCollisions(dynamicObjects, duration);
+    std::vector<ContactManifold> manifolds = checkDynamicIntersections(dynamicObjects);
+    findCharacterContacts(dynamicObjects, manifolds);
 
-    std::vector<ContactManifold> dynamicResults = checkDynamicIntersections(dynamicObjects);
-
-    for (auto& manifold : dynamicResults) {
-        contactResolver.resolveCollisionImpulse(manifold, duration, manifold.a, manifold.b);
+    // A sleeper still needs the ground and trees to hold it while something awake leans on it.
+    std::unordered_set<entt::entity> leanedOn;
+    for (const ContactManifold& manifold : manifolds) {
+        leanedOn.insert(manifold.a);
+        leanedOn.insert(manifold.b);
     }
+    std::shared_ptr<const TrunkGrid> trunks = TrunkGrid::current();
+    for (auto entity : dynamicObjects) {
+        auto& sleep = Registry.get<Sleep>(entity);
+        if (!sleep.isAwake && !leanedOn.contains(entity)) continue;
+
+        const ShapeData& shape = Registry.get<ShapeData>(entity);
+        if (trunks) {
+            for (const Trunk& trunk : trunks->findNear(centerOf(shape), boundingRadius(shape))) {
+                findCapsuleContacts(trunk.capsule(), entt::null, entity, manifolds);
+            }
+        }
+
+        ContactManifold manifold = findTerrainContacts(entity);
+        if (manifold.contacts.empty()) continue;
+        sleep.isSupported = true;
+        manifolds.push_back(std::move(manifold));
+    }
+
+    contactResolver.resolveContacts(manifolds);
 }
 
 CollisionResult CollisionManager::checkIntersection(const ShapeData& objectA,

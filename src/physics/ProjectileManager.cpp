@@ -5,7 +5,9 @@
 #include "collision/shapes/OBB.hpp"
 #include "collision/shapes/Sphere.hpp"
 #include "components/physics/JustCreated.hpp"
+#include "components/physics/KinematicBody.hpp"
 #include "components/physics/PhysicsComponents.hpp"
+#include "components/rendering/CameraState.hpp"
 #include "components/rendering/ViewState.hpp"
 #include "components/rendering/Renderable.hpp"
 #include "core/CommandBuffer.hpp"
@@ -14,6 +16,7 @@
 #include "entt-main/src/entt/entt.hpp"
 #include "environment/ChunkManager.hpp"
 #include "imgui.h"
+#include "physics/PhysicsManager.hpp"
 #include "rendering/CameraController.hpp"
 #include "rendering/DisplayManager.hpp"
 #include "rendering/Model.hpp"
@@ -39,15 +42,26 @@ void ProjectileManager::fireProjectile() {
         if (projectileType.UID == currentProjectileType) {
             const auto& cameraView = Registry.get<ViewState>(CameraController::activeCamera);
 
-            const auto cameraPos = cameraView.position;
+            const auto& cameraState = Registry.get<CameraState>(CameraController::activeCamera);
             const auto cameraForward = cameraView.forward;
 
-            std::cout << "Projectile fired - Position: " << glm::to_string(cameraPos)
+            // Characters throw from their eyes, far enough out that a cube clears their collider.
+            glm::vec3 spawnPos = cameraView.position;
+            if (cameraState.cameraMode != CameraMode::FREE &&
+                cameraState.targetEntity != entt::null) {
+                constexpr float spawnDistance = 1.3f;
+                const auto& body = Registry.get<KinematicBody>(cameraState.targetEntity);
+                spawnPos = body.position +
+                           CameraConstants::WORLD_UP_AXIS * CameraConstants::eyeHeight +
+                           cameraForward * spawnDistance;
+            }
+
+            std::cout << "Projectile fired - Position: " << glm::to_string(spawnPos)
                       << ", Direction: " << glm::to_string(cameraForward) << std::endl;
 
             Commands.push(ProjectileSpawnCommand{
                 .modelFilepath = projectileType.filepath,
-                .position = cameraPos,
+                .position = spawnPos,
                 .velocity = cameraForward * projectileType.force,
                 .acceleration = glm::vec3(0.f),
                 .inverseMass = projectileType.inverseMass,
@@ -81,8 +95,6 @@ void ProjectileManager::createProjectile(const ProjectileSpawnCommand& command) 
     Registry.emplace<Force>(e, command.force);
     Registry.emplace<Sleep>(e, Sleep{});
     Registry.emplace<Torque>(e, glm::vec3(0.0f), glm::vec3(0.0f));
-    Registry.emplace<Inertia>(e, glm::mat3(1.0f), glm::mat3(1.0f), glm::mat3(1.0f),
-                              glm::translate(glm::mat4(1.0f), command.position));
     Registry.emplace<Damping>(e, command.linearDamping, command.angularDamping);
     Registry.emplace<Orientation>(e, glm::mat3(1.0f),
                                   glm::translate(glm::mat4(1.0f), command.position));
@@ -92,11 +104,17 @@ void ProjectileManager::createProjectile(const ProjectileSpawnCommand& command) 
             SphereData& data = ColliderFactory::addSphere(Registry, e);
             Sphere::defineRadialLength(data, model->calculateGeometricData());
             Sphere::defineCenterPosition(data, command.position);
+            Registry.emplace<Inertia>(
+                e, PhysicsManager::sphereInertia(data.radius, 1.0f / command.inverseMass));
+            Registry.emplace<ContactMaterial>(e, 0.6f, 0.8f, 0.02f);
             break;
         }
         case CollisionType::OBB: {
             OBBData& data = ColliderFactory::addOBB(Registry, e);
             OBB::defineBoundingVolume(data, model->calculateGeometricData());
+            Registry.emplace<Inertia>(
+                e, PhysicsManager::boxInertia(data.halfExtents, 1.0f / command.inverseMass));
+            Registry.emplace<ContactMaterial>(e, 0.25f, 0.8f, 0.0f);
             break;
         }
     }

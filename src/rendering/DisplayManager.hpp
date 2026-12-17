@@ -41,6 +41,8 @@ class DisplayManager {
     ShaderProgram* getInstancedModelShader() { return instancedModelShader; }
     ShaderProgram* getImposterModelShader() { return imposterModelShader; }
     ShaderProgram* getIrradianceShader() { return irradianceShader; }
+    ShaderProgram* getPrefilterShader() { return prefilterShader; }
+    ShaderProgram* getBrdfLUTShader() { return brdfLUTShader; }
     ComputeShader* getNormalMapShader() { return normalMapShader; }
     void init();
     void render(double deltaTime);
@@ -49,6 +51,7 @@ class DisplayManager {
     void setPerspectiveProjection();
     void setDummyInverseTranspose();
     void updateProjectionMatrices(int screenWidth, int screenHeight);
+    void updatePerspectiveMatrix();
     glm::mat4 getShaderViewMatrix();
     GLuint getModelShaderID();
     GLuint getAnimatedModelShaderID();
@@ -67,6 +70,7 @@ class DisplayManager {
     ShaderProgram* animatedModelShader;
     ShaderProgram* lightShader;
     ShaderProgram* terrainShader;
+    ShaderProgram* grassShader;
     ShaderProgram* skyShader;
     ShaderProgram* particleShader;
     ShaderProgram* blurShader;
@@ -78,6 +82,8 @@ class DisplayManager {
     ShaderProgram* instancedModelShader;
     ShaderProgram* imposterModelShader;
     ShaderProgram* irradianceShader;
+    ShaderProgram* prefilterShader;
+    ShaderProgram* brdfLUTShader;
     ComputeShader* normalMapShader;
     glm::mat4 orthographicMatrix;
 };

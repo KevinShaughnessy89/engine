@@ -12,6 +12,7 @@
 #include "core/PrecompiledHeader.hpp"
 #include "entt-main/src/entt/entity/entity.hpp"
 #include "entt-main/src/entt/entt.hpp"
+#include "rendering/CameraController.hpp"
 #include "rendering/ChunkModel.hpp"
 #include "rendering/DisplayManager.hpp"
 #include "rendering/GLState.hpp"
@@ -192,8 +193,10 @@ void OcclusionMapGenerator::generateOcclusionMap() {
 
     gShader->use();
 
+    entt::entity hiddenEntity = CameraController::hiddenEntity();
     auto renderableView = Registry.view<Renderable>();
     for (auto entity : renderableView) {
+        if (entity == hiddenEntity) continue;
         auto& renderable = renderableView.get<Renderable>(entity);
         if (renderable.layer == RenderLayer::Skybox || renderable.layer == RenderLayer::Sun)
             continue;
@@ -230,7 +233,9 @@ void OcclusionMapGenerator::generateOcclusionMap() {
                     texture->bindTexture(shader, 0);
                 }
             }
+            if (mesh.isAlphaCutout) GLState::setCullFace(false);
             mesh.render(shader, 0, /*bindTextures=*/false);
+            if (mesh.isAlphaCutout) GLState::setCullFace(renderable.glStateFlags.cullFace);
         }
     }
 

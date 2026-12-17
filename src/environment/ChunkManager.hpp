@@ -21,6 +21,7 @@ class ChunkManager {
     // Triangle Count is changed live from the debug panel's Terrain tab.
     void regenerateTerrain();
     void lookAhead(int lookUpRadius);
+    int currentLoadRadius() const;
     // Rebuilds LOD0/1 meshes + collision triangles for a render-only chunk from its baked
     // heightmap when the camera enters the collision window; no noise re-evaluation involved.
     void promoteChunkCollision(const glm::ivec2& gridCoords);

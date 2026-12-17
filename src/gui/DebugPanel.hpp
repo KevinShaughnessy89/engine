@@ -4,6 +4,7 @@
 #include <imgui.h>
 
 #include "components/rendering/SunState.hpp"
+#include "environment/TerrainConfig.hpp"
 
 class DebugPanel {
    public:
@@ -28,6 +29,7 @@ class DebugPanel {
     // Slider drives the exponent, not the count -- TerrainConfig::triangleCount gets 2^n, since the
     // LOD chain halves it twice (see ChunkModel) and only powers of two divide evenly.
     int pendingTriangleExponent = -1;
+    int pendingRenderRadius = TerrainConfig::renderRadius;
     static constexpr int minTriangleExponent = 2;   // 4 triangles: the smallest lod2Stride multiple
     static constexpr int maxTriangleExponent = 9;   // 512 triangles
     // Sky tab: snapshot of SunState taken the first time the tab is opened (before any edits),

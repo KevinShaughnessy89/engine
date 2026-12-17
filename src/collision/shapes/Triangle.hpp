@@ -3,6 +3,7 @@
 #include <ostream>
 
 #include "collision/CollisionAliases.hpp"
+#include "collision/CollisionResult.hpp"
 #include "collision/ContactResolver.hpp"
 #include "collision/shapes/contact/TriangleContactDetails.hpp"
 #include "collision/shapes/geometry/TriangleGeometry.hpp"

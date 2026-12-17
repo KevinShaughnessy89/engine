@@ -1,8 +1,6 @@
 #include "ImageBasedLighting.hpp"
 
 #include "SceneState.hpp"
-#include "Texture.hpp"
-#include "components/rendering/SunState.hpp"
 #include "core/Core.hpp"
 #include "rendering/DebugState.hpp"
 #include "rendering/DisplayManager.hpp"
@@ -12,45 +10,39 @@
 #include "rendering/ShaderProgram.hpp"
 #include "rendering/sky/SunHelper.hpp"
 
+namespace {
+const SunState& currentSun() {
+    return Registry.get<SunState>(ModelRegistry.getEntity("sun"));
+}
+
+// Off-screen draws that must not be depth-tested, culled or blended; restores what was set before.
+class CaptureState {
+   public:
+    CaptureState() : previous(GLState::current) {
+        GLState::setDepthTest(false);
+        GLState::setCullFace(false);
+        GLState::setBlend(false);
+    }
+    ~CaptureState() {
+        GLState::applyState(previous);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glViewport(0, 0, DisplayState::screenWidth, DisplayState::screenHeight);
+    }
+
+   private:
+    GLStateFlags previous;
+};
+}  // namespace
+
 void ImageBasedLighting::init() {
-    glGenTextures(1, &SceneState::environmentMap);
-    glBindTexture(GL_TEXTURE_CUBE_MAP, SceneState::environmentMap);
-    for (unsigned int i = 0; i < 6; i++) {
-        glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, GL_RGB16F, 128, 128, 0, GL_RGB,
-                     GL_FLOAT, nullptr);
-    }
+    // Filters across cube edges; without it blurry reflections show the cube's seams.
+    glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
 
-    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
-
+    int environmentMips = static_cast<int>(std::log2(environmentSize)) + 1;
+    SceneState::environmentMap = createCubeMap(environmentSize, environmentMips);
+    SceneState::irradianceMap = createCubeMap(irradianceSize, 1);
+    SceneState::prefilterMap = createCubeMap(prefilterSize, prefilterMipCount);
     glGenFramebuffers(1, &captureFBO);
-    glGenRenderbuffers(1, &captureRBO);
-    glBindFramebuffer(GL_FRAMEBUFFER, captureFBO);
-    glBindRenderbuffer(GL_RENDERBUFFER, captureRBO);
-    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, 128, 128);
-    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, captureRBO);
-
-    glGenTextures(1, &SceneState::irradianceMap);
-    glBindTexture(GL_TEXTURE_CUBE_MAP, SceneState::irradianceMap);
-    for (unsigned int i = 0; i < 6; ++i) {
-        glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, GL_RGB16F, 32, 32, 0, GL_RGB, GL_FLOAT,
-                     nullptr);
-    }
-    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
-
-    glGenFramebuffers(1, &irradianceFBO);
-    glGenRenderbuffers(1, &irradianceRBO);
-    glBindFramebuffer(GL_FRAMEBUFFER, irradianceFBO);
-    glBindRenderbuffer(GL_RENDERBUFFER, irradianceRBO);
-    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, 32, 32);
-    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, irradianceRBO);
 
     float vertices[] = {-1.0f, 1.0f,  -1.0f, 1.0f,  0.0f,  0.0f,  1.0f,  0.0f,  0.0f,  -1.0f, -1.0f,
                         -1.0f, 1.0f,  0.0f,  0.0f,  1.0f,  0.0f,  0.0f,  1.0f,  -1.0f, -1.0f, 1.0f,
@@ -108,90 +100,131 @@ void ImageBasedLighting::init() {
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     glBindVertexArray(0);
 
-    generateEnvironmentMap();
-    generateIrradianceMap();
-}
-
-void ImageBasedLighting::generateEnvironmentMap() {
-    SunState& sunState = Registry.get<SunState>(ModelRegistry.getEntity("sun"));
     // This runs during Game::init(), before the first updateWorldState() tick, so SunState is
     // still all zeros -- black sky colors, and a (0,0,0) sun position that sky.frag
     // normalize()s into NaN. Compute the sun before capturing from it.
     if (!DebugState::sunManualOverride) {
-        SunHelper::updateSunState(sunState);
+        SunHelper::updateSunState(Registry.get<SunState>(ModelRegistry.getEntity("sun")));
     }
-    glm::mat4 captureProjection = glm::perspective(glm::radians(90.0f), 1.0f, 0.1f, 10.0f);
-    glm::mat4 captureViews[] = {
-        glm::lookAt(glm::vec3(0.0f), glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f)),
-        glm::lookAt(glm::vec3(0.0f), glm::vec3(-1.0f, 0.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f)),
-        glm::lookAt(glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f, 0.0f, 1.0f)),
-        glm::lookAt(glm::vec3(0.0f), glm::vec3(0.0f, -1.0f, 0.0f), glm::vec3(0.0f, 0.0f, -1.0f)),
-        glm::lookAt(glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(0.0f, -1.0f, 0.0f)),
-        glm::lookAt(glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, -1.0f), glm::vec3(0.0f, -1.0f, 0.0f))};
 
-    ShaderProgram* skyShader = Display.getSkyShader();
-    skyShader->use();
-    skyShader->setMat4("projection", captureProjection);
-    skyShader->setVec3("sunPosition", sunState.position);
-    skyShader->setVec3("horizonColor", sunState.horizonColor);
-    skyShader->setVec3("topColor", sunState.topColor);
-    skyShader->setVec3("bottomColor", sunState.bottomColor);
-
-    // sky.vert emits clipPos.xyww, so every fragment lands at depth exactly 1.0 and would
-    // fail the default GL_LESS test against the cleared depth buffer.
-    GLState::setDepthTest(false);
-    glViewport(0, 0, 128, 128);
-    glBindFramebuffer(GL_FRAMEBUFFER, captureFBO);
-    for (int i = 0; i < 6; i++) {
-        skyShader->setMat4("view", captureViews[i]);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
-                               GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, SceneState::environmentMap, 0);
-        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-        renderCube();
-    }
-    GLState::setDepthTest(true);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    glViewport(0, 0, DisplayState::screenWidth, DisplayState::screenHeight);
+    CaptureState captureState;
+    generateBrdfLUT();
+    for (int step = 0; step < refreshStepCount; step++) runRefreshStep(step);
 }
 
-void ImageBasedLighting::renderCube() {
+void ImageBasedLighting::update() {
+    if (nextStep == refreshStepCount) {
+        if (!isSkyOutdated()) return;
+        nextStep = 0;
+    }
+    CaptureState captureState;
+    runRefreshStep(nextStep++);
+}
+
+void ImageBasedLighting::runRefreshStep(int step) {
+    if (step == 0) {
+        generateEnvironmentMap();
+    } else if (step == 1) {
+        generateIrradianceMap();
+    } else {
+        generatePrefilterMip(step - 2);
+    }
+}
+
+bool ImageBasedLighting::isSkyOutdated() const {
+    const SunState& sun = currentSun();
+    return sun.position != capturedSun.position || sun.topColor != capturedSun.topColor ||
+           sun.horizonColor != capturedSun.horizonColor ||
+           sun.bottomColor != capturedSun.bottomColor;
+}
+
+GLuint ImageBasedLighting::createCubeMap(int size, int mipCount) {
+    GLuint cubeMap;
+    glGenTextures(1, &cubeMap);
+    glBindTexture(GL_TEXTURE_CUBE_MAP, cubeMap);
+    glTexStorage2D(GL_TEXTURE_CUBE_MAP, mipCount, GL_RGBA16F, size, size);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER,
+                    mipCount > 1 ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+    return cubeMap;
+}
+
+void ImageBasedLighting::renderToCube(ShaderProgram* shader, GLuint cubeMap, int mip, int size) {
+    static const glm::vec3 origin(0.0f);
+    static const glm::mat4 projection = glm::perspective(glm::radians(90.0f), 1.0f, 0.1f, 10.0f);
+    static const glm::mat4 faceViews[] = {
+        glm::lookAt(origin, glm::vec3(1, 0, 0), glm::vec3(0, -1, 0)),
+        glm::lookAt(origin, glm::vec3(-1, 0, 0), glm::vec3(0, -1, 0)),
+        glm::lookAt(origin, glm::vec3(0, 1, 0), glm::vec3(0, 0, 1)),
+        glm::lookAt(origin, glm::vec3(0, -1, 0), glm::vec3(0, 0, -1)),
+        glm::lookAt(origin, glm::vec3(0, 0, 1), glm::vec3(0, -1, 0)),
+        glm::lookAt(origin, glm::vec3(0, 0, -1), glm::vec3(0, -1, 0))};
+
+    shader->setMat4("projection", projection);
+    glViewport(0, 0, size, size);
+    glBindFramebuffer(GL_FRAMEBUFFER, captureFBO);
     glBindVertexArray(cubeVAO);
-    glDrawArrays(GL_TRIANGLES, 0, 36);
+    for (int face = 0; face < 6; face++) {
+        shader->setMat4("view", faceViews[face]);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                               GL_TEXTURE_CUBE_MAP_POSITIVE_X + face, cubeMap, mip);
+        glDrawArrays(GL_TRIANGLES, 0, 36);
+    }
     glBindVertexArray(0);
 }
 
-void ImageBasedLighting::generateIrradianceMap() {
-    glm::mat4 captureProjection = glm::perspective(glm::radians(90.0f), 1.0f, 0.1f, 10.0f);
-    glm::mat4 captureViews[] = {
-        glm::lookAt(glm::vec3(0.0f), glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f)),
-        glm::lookAt(glm::vec3(0.0f), glm::vec3(-1.0f, 0.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f)),
-        glm::lookAt(glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f, 0.0f, 1.0f)),
-        glm::lookAt(glm::vec3(0.0f), glm::vec3(0.0f, -1.0f, 0.0f), glm::vec3(0.0f, 0.0f, -1.0f)),
-        glm::lookAt(glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(0.0f, -1.0f, 0.0f)),
-        glm::lookAt(glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, -1.0f), glm::vec3(0.0f, -1.0f, 0.0f))};
+void ImageBasedLighting::generateEnvironmentMap() {
+    capturedSun = currentSun();
 
-    ShaderProgram* irradianceShader = Display.getIrradianceShader();
-    irradianceShader->use();
-    irradianceShader->setInt("environmentMap", 0);
-    irradianceShader->setMat4("projection", captureProjection);
+    ShaderProgram* shader = Display.getSkyShader();
+    shader->use();
+    shader->setVec3("sunPosition", capturedSun.position);
+    shader->setVec3("horizonColor", capturedSun.horizonColor);
+    shader->setVec3("topColor", capturedSun.topColor);
+    shader->setVec3("bottomColor", capturedSun.bottomColor);
+    renderToCube(shader, SceneState::environmentMap, 0, environmentSize);
 
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_CUBE_MAP, SceneState::environmentMap);
+    glGenerateMipmap(GL_TEXTURE_CUBE_MAP);
+}
 
-    // Same depth-at-1.0 situation as generateEnvironmentMap() -- the capture cube must not be
-    // depth-tested away.
-    GLState::setDepthTest(false);
-    glViewport(0, 0, 32, 32);
-    glBindFramebuffer(GL_FRAMEBUFFER, irradianceFBO);
-    for (int i = 0; i < 6; i++) {
-        irradianceShader->setMat4("view", captureViews[i]);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
-                               GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, SceneState::irradianceMap, 0);
-        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-        renderCube();
-    }
-    GLState::setDepthTest(true);
+void ImageBasedLighting::generateIrradianceMap() {
+    ShaderProgram* shader = Display.getIrradianceShader();
+    shader->use();
+    shader->setInt("environmentMap", 0);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_CUBE_MAP, SceneState::environmentMap);
+    renderToCube(shader, SceneState::irradianceMap, 0, irradianceSize);
+}
 
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    glViewport(0, 0, DisplayState::screenWidth, DisplayState::screenHeight);
+void ImageBasedLighting::generatePrefilterMip(int mip) {
+    ShaderProgram* shader = Display.getPrefilterShader();
+    shader->use();
+    shader->setInt("environmentMap", 0);
+    shader->setFloat("roughness", static_cast<float>(mip) / (prefilterMipCount - 1));
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_CUBE_MAP, SceneState::environmentMap);
+    renderToCube(shader, SceneState::prefilterMap, mip, prefilterSize >> mip);
+}
+
+// Depends only on the lighting formula, never on the sky, so it's made once.
+void ImageBasedLighting::generateBrdfLUT() {
+    glGenTextures(1, &SceneState::brdfLUT);
+    glBindTexture(GL_TEXTURE_2D, SceneState::brdfLUT);
+    glTexStorage2D(GL_TEXTURE_2D, 1, GL_RG16F, brdfLUTSize, brdfLUTSize);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+    Display.getBrdfLUTShader()->use();
+    glViewport(0, 0, brdfLUTSize, brdfLUTSize);
+    glBindFramebuffer(GL_FRAMEBUFFER, captureFBO);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                           SceneState::brdfLUT, 0);
+    Display.getRenderer().drawQuad();
 }

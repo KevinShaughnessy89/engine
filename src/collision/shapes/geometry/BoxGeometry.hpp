@@ -24,6 +24,15 @@ class BoxGeometry : public GeometryObject {
 
     static bool projectionsOverlap(float min1, float max1, float min2, float max2, float& overlap);
 
+    // Distance from the box's center to its surface, measured along a direction.
+    static float extentAlong(const OBBData& obb, const glm::vec3& direction) {
+        float extent = 0.0f;
+        for (int i = 0; i < 3; i++) {
+            extent += obb.halfExtents[i] * std::abs(glm::dot(obb.currentAxes[i], direction));
+        }
+        return extent;
+    }
+
     // Get the closest point on OBB to a given point
     static glm::vec3 getClosestPointOnOBB(const OBBData& obb, const glm::vec3& point);
 

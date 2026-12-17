@@ -390,6 +390,174 @@ glm::vec3 OBB::getOppositeEdgeCenter(const OBBData& obb,
     return glm::vec3(0.0f);
 }
 
-CollisionResult OBB::collideWithOBB(const OBBData& obb, const OBBData& other) {
-    return CollisionResult{};
+// Separating axis test: two boxes are apart if some axis shows a gap between them. The only axes
+// worth trying are their face normals and the cross products of their edges. If none does, the
+// axis with the least overlap is the shortest way to push them apart.
+CollisionResult OBB::collideWithOBB(const OBBData& a, const OBBData& b) {
+    CollisionResult result;
+    glm::vec3 offset = b.currentCenter - a.currentCenter;
+
+    float leastOverlap = std::numeric_limits<float>::max();
+    glm::vec3 normal(0.0f);
+
+    // Returns false if the axis separates the boxes.
+    auto testAxis = [&](const glm::vec3& axis, bool isEdgeAxis) {
+        float reach = 0.0f;
+        for (int i = 0; i < 3; i++) {
+            reach += a.halfExtents[i] * std::abs(glm::dot(a.currentAxes[i], axis)) +
+                     b.halfExtents[i] * std::abs(glm::dot(b.currentAxes[i], axis));
+        }
+        float distance = glm::dot(offset, axis);
+        float overlap = reach - std::abs(distance);
+        if (overlap < 0.0f) return false;
+
+        // Edges have to win clearly. Near ties would flip between one contact and four, and resting
+        // boxes would jitter.
+        float score = isEdgeAxis ? overlap * 1.05f + 0.01f : overlap;
+        if (score < leastOverlap) {
+            leastOverlap = score;
+            normal = distance < 0.0f ? -axis : axis;
+            result.contactPoint.penetrationDepth = overlap;
+        }
+        return true;
+    };
+
+    for (int i = 0; i < 3; i++) {
+        if (!testAxis(a.currentAxes[i], false) || !testAxis(b.currentAxes[i], false)) return result;
+    }
+    for (int i = 0; i < 3; i++) {
+        for (int j = 0; j < 3; j++) {
+            glm::vec3 axis = glm::cross(a.currentAxes[i], b.currentAxes[j]);
+            float length = glm::length(axis);
+            if (length < 1e-3f) continue;  // parallel edges add nothing the faces didn't cover
+            if (!testAxis(axis / length, true)) return result;
+        }
+    }
+
+    result.collided = true;
+    result.contactPoint.normal = normal;  // from a to b
+    return result;
+}
+
+// The box's face whose outward normal is closest to direction, as corners in order around it.
+static std::vector<glm::vec3> faceToward(const OBBData& box, const glm::vec3& direction,
+                                         int& faceAxis, float& faceSign) {
+    faceAxis = 0;
+    for (int i = 1; i < 3; i++) {
+        if (std::abs(glm::dot(box.currentAxes[i], direction)) >
+            std::abs(glm::dot(box.currentAxes[faceAxis], direction))) {
+            faceAxis = i;
+        }
+    }
+    faceSign = glm::dot(box.currentAxes[faceAxis], direction) < 0.0f ? -1.0f : 1.0f;
+
+    int u = (faceAxis + 1) % 3, v = (faceAxis + 2) % 3;
+    glm::vec3 center =
+        box.currentCenter + faceSign * box.halfExtents[faceAxis] * box.currentAxes[faceAxis];
+    glm::vec3 sideU = box.halfExtents[u] * box.currentAxes[u];
+    glm::vec3 sideV = box.halfExtents[v] * box.currentAxes[v];
+    return {center + sideU + sideV, center - sideU + sideV, center - sideU - sideV,
+            center + sideU - sideV};
+}
+
+// Cuts off the part of a polygon where dot(normal, point) > limit.
+static std::vector<glm::vec3> clipPolygon(const std::vector<glm::vec3>& polygon,
+                                          const glm::vec3& normal, float limit) {
+    std::vector<glm::vec3> clipped;
+    for (size_t i = 0; i < polygon.size(); i++) {
+        const glm::vec3& current = polygon[i];
+        const glm::vec3& next = polygon[(i + 1) % polygon.size()];
+        float currentDistance = glm::dot(normal, current) - limit;
+        float nextDistance = glm::dot(normal, next) - limit;
+        if (currentDistance <= 0.0f) clipped.push_back(current);
+        if (currentDistance * nextDistance < 0.0f) {
+            clipped.push_back(current + (next - current) * currentDistance /
+                                            (currentDistance - nextDistance));
+        }
+    }
+    return clipped;
+}
+
+void OBB::populateContactManifoldWithOBB(const OBBData& a, const OBBData& b,
+                                         ContactManifold& manifold,
+                                         const CollisionResult& result) {
+    const glm::vec3& normal = result.contactPoint.normal;
+    manifold.maxContacts = 8;  // the most corners two overlapping rectangles can share
+
+    auto faceAlignment = [&normal](const OBBData& box) {
+        return std::max({std::abs(glm::dot(box.currentAxes[0], normal)),
+                         std::abs(glm::dot(box.currentAxes[1], normal)),
+                         std::abs(glm::dot(box.currentAxes[2], normal))});
+    };
+    float alignmentA = faceAlignment(a), alignmentB = faceAlignment(b);
+
+    if (std::max(alignmentA, alignmentB) < 0.9999f) {
+        // Edge against edge: a single contact, where the two edges pass closest.
+        int edgeA = 0, edgeB = 0;
+        float best = -1.0f;
+        for (int i = 0; i < 3; i++) {
+            for (int j = 0; j < 3; j++) {
+                glm::vec3 axis = glm::cross(a.currentAxes[i], b.currentAxes[j]);
+                float length = glm::length(axis);
+                if (length < 1e-3f) continue;
+                float match = std::abs(glm::dot(axis, normal)) / length;
+                if (match > best) best = match, edgeA = i, edgeB = j;
+            }
+        }
+        auto edgeCenter = [](const OBBData& box, int edge, const glm::vec3& direction) {
+            glm::vec3 center = box.currentCenter;
+            for (int i = 0; i < 3; i++) {
+                if (i == edge) continue;
+                float side = glm::dot(box.currentAxes[i], direction) < 0.0f ? -1.0f : 1.0f;
+                center += side * box.halfExtents[i] * box.currentAxes[i];
+            }
+            return center;
+        };
+        glm::vec3 pointA = edgeCenter(a, edgeA, normal);
+        glm::vec3 pointB = edgeCenter(b, edgeB, -normal);
+        const glm::vec3& alongA = a.currentAxes[edgeA];
+        const glm::vec3& alongB = b.currentAxes[edgeB];
+
+        glm::vec3 between = pointB - pointA;
+        float cosine = glm::dot(alongA, alongB);
+        float scale = 1.0f / (1.0f - cosine * cosine);
+        float towardA = glm::dot(between, alongA), towardB = glm::dot(between, alongB);
+        pointA += alongA * (towardA - cosine * towardB) * scale;
+        pointB += alongB * (cosine * towardA - towardB) * scale;
+        manifold.addContactPoint(0.5f * (pointA + pointB), normal,
+                                 result.contactPoint.penetrationDepth);
+        return;
+    }
+
+    // Face contact: trim the other box's facing side to this face's outline. Whatever is left and
+    // lies below the face is touching.
+    bool faceIsOnA = alignmentA >= alignmentB;
+    const OBBData& reference = faceIsOnA ? a : b;
+    const OBBData& incident = faceIsOnA ? b : a;
+    glm::vec3 outward = faceIsOnA ? normal : -normal;
+
+    int axis;
+    float sign;
+    faceToward(reference, outward, axis, sign);
+    glm::vec3 faceNormal = sign * reference.currentAxes[axis];
+    float faceDistance =
+        glm::dot(faceNormal, reference.currentCenter) + reference.halfExtents[axis];
+
+    int incidentAxis;
+    float incidentSign;
+    std::vector<glm::vec3> polygon =
+        faceToward(incident, -faceNormal, incidentAxis, incidentSign);
+    for (int i = 1; i < 3; i++) {
+        int side = (axis + i) % 3;
+        const glm::vec3& sideNormal = reference.currentAxes[side];
+        float center = glm::dot(sideNormal, reference.currentCenter);
+        polygon = clipPolygon(polygon, sideNormal, center + reference.halfExtents[side]);
+        polygon = clipPolygon(polygon, -sideNormal, -center + reference.halfExtents[side]);
+    }
+    for (const glm::vec3& point : polygon) {
+        float depth = faceDistance - glm::dot(faceNormal, point);
+        if (depth > 0.0f) {
+            manifold.addContactPoint(point + 0.5f * depth * faceNormal, normal, depth);
+        }
+    }
 }

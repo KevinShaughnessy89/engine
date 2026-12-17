@@ -1,5 +1,6 @@
 #include "ModelLoader.hpp"
 
+#include <assimp/GltfMaterial.h>
 #include <assimp/material.h>
 #include <assimp/postprocess.h>
 
@@ -66,6 +67,16 @@ void ModelLoader::loadScene(const std::string& path) {
             data.mergeSiblings = entry["mergeSiblings"].GetBool();
         }
 
+        if (entry.HasMember("flipUVs")) {
+            data.flipUVs = entry["flipUVs"].GetBool();
+        }
+
+        if (entry.HasMember("nodes")) {
+            for (const auto& nodeName : entry["nodes"].GetArray()) {
+                data.nodes.push_back(nodeName.GetString());
+            }
+        }
+
         if (entry.HasMember("forwardOffsetDegrees")) {
             data.forwardOffsetDegrees = entry["forwardOffsetDegrees"].GetFloat();
         }
@@ -105,9 +116,10 @@ void ModelLoader::create(const std::string& name, ModelData& data) {
     importer.SetPropertyFloat(AI_CONFIG_GLOBAL_SCALE_FACTOR_KEY,
                               1.0f);  // target: 1 unit = 1 meter
     importer.SetPropertyBool(AI_CONFIG_IMPORT_FBX_PRESERVE_PIVOTS, false);
-    const aiScene* scene = importer.ReadFile(
-        path.c_str(), aiProcess_Triangulate | aiProcess_GenSmoothNormals | aiProcess_GlobalScale |
-                          aiProcess_FlipUVs | aiProcess_CalcTangentSpace);
+    unsigned int importFlags = aiProcess_Triangulate | aiProcess_GenSmoothNormals |
+                               aiProcess_GlobalScale | aiProcess_CalcTangentSpace;
+    if (data.flipUVs) importFlags |= aiProcess_FlipUVs;
+    const aiScene* scene = importer.ReadFile(path.c_str(), importFlags);
     // Animation-only FBX exports have no meshes, which Assimp flags as an incomplete scene even
     // though the import succeeded; only bail if there's neither mesh nor animation data.
     if (!scene || !scene->mRootNode || (scene->mNumMeshes == 0 && scene->mNumAnimations == 0)) {
@@ -119,9 +131,6 @@ void ModelLoader::create(const std::string& name, ModelData& data) {
     // PrintScene(scene, true);
 
     embeddedTextures.clear();
-    if (scene->HasTextures()) {
-        loadEmbeddedTextures(scene, name);
-    }
 
     GLuint shaderID = Display.getShaderIdFromShaderType(data.shaderType);
     data.shaderID = shaderID;
@@ -136,8 +145,24 @@ void ModelLoader::create(const std::string& name, ModelData& data) {
             createInstancedModel(data, std::move(instancedModelPtr), scene, scene->mRootNode);
         }
     } else {
-        for (unsigned int i = 0; i < scene->mRootNode->mNumChildren; i++) {
-            aiNode* node = scene->mRootNode->mChildren[i];
+        std::vector<aiNode*> modelNodes;
+        if (data.nodes.empty()) {
+            modelNodes.assign(scene->mRootNode->mChildren,
+                              scene->mRootNode->mChildren + scene->mRootNode->mNumChildren);
+        }
+        for (const std::string& nodeName : data.nodes) {
+            aiNode* node = scene->mRootNode->FindNode(nodeName.c_str());
+            if (!node) {
+                std::cout << "Warning: node \"" << nodeName << "\" not found in " << path
+                          << std::endl;
+                continue;
+            }
+            // A pack spreads its models out for display; that offset isn't part of the model.
+            node->mTransformation.a4 = node->mTransformation.b4 = node->mTransformation.c4 = 0.0f;
+            modelNodes.push_back(node);
+        }
+
+        for (aiNode* node : modelNodes) {
             if (data.modelType == ModelType::Single) {
                 auto modelPtr = std::make_unique<Model>();
                 createModel(data, std::move(modelPtr), scene, node);
@@ -298,26 +323,68 @@ void ModelLoader::processMesh(ModelT* model, aiMesh* mesh, const aiScene* scene,
     std::string materialName = name.C_Str();
     size_t materialIndex = getOrCreateMaterialIndex(model, material, mesh->mMaterialIndex);
 
-    static const std::vector<std::pair<aiTextureType, const char*>> allTypes = {
-        {aiTextureType_DIFFUSE, "textureDiffuse"},
-        {aiTextureType_NORMALS, "textureNormal"},
-        {aiTextureType_SPECULAR, "textureSpecular"},
-        {aiTextureType_EMISSIVE, "textureEmissive"},
-        {aiTextureType_METALNESS, "textureMetallic"},
-        {aiTextureType_DIFFUSE_ROUGHNESS, "textureRoughness"},
-        {aiTextureType_OPACITY, "textureAlpha"},
-        {aiTextureType_AMBIENT_OCCLUSION, "textureAO"}};
+    struct TextureSlot {
+        aiTextureType type;
+        const char* uniform;
+        bool isColor;
+    };
+    static const std::vector<TextureSlot> slots = {
+        {aiTextureType_DIFFUSE, "textureDiffuse", true},
+        {aiTextureType_NORMALS, "textureNormal", false},
+        {aiTextureType_SPECULAR, "textureSpecular", false},
+        {aiTextureType_EMISSIVE, "textureEmissive", true},
+        {aiTextureType_METALNESS, "textureMetallic", false},
+        {aiTextureType_DIFFUSE_ROUGHNESS, "textureRoughness", false},
+        // FBX has no roughness slot, so Blender exports roughness maps as shininess.
+        {aiTextureType_SHININESS, "textureRoughness", false},
+        {aiTextureType_OPACITY, "textureAlpha", true},
+        {aiTextureType_AMBIENT_OCCLUSION, "textureAO", false}};
 
-    for (const auto& [textureType, uniform] : allTypes) {
-        for (Texture* tex : loadMaterialTextures(material, scene, textureType)) {
-            if (tex) {
-                tex->setUniform(uniform);
-                textures.push_back(tex);
+    bool hasRoughnessMap = false;
+    bool hasMetallicMap = false;
+    for (const TextureSlot& slot : slots) {
+        bool isRoughness = std::string_view(slot.uniform) == "textureRoughness";
+        if (isRoughness && hasRoughnessMap) continue;
+        for (Texture* tex : loadMaterialTextures(material, scene, slot.type, model->name)) {
+            // glTF packs roughness and metalness in one image, which then needs both uniforms.
+            if (isRoughness && std::find(textures.begin(), textures.end(), tex) != textures.end()) {
+                std::string name = tex->name + "_roughness";
+                auto alias = std::make_unique<Texture2D>(tex->textureID, name);
+                tex = alias.get();
+                Textures.addTexture(name, std::move(alias));
             }
+            if (!slot.isColor) tex->readAsData();
+            tex->setUniform(slot.uniform);
+            textures.push_back(tex);
+            hasRoughnessMap |= isRoughness;
+            hasMetallicMap |= slot.type == aiTextureType_METALNESS;
         }
     }
 
+    size_t meshCount = model->meshes.size();
     createMesh(model, vertices, indices, textures, materialName, materialIndex);
+    if (model->meshes.size() > meshCount) {
+        Mesh* mesh = nullptr;
+        if constexpr (std::is_same_v<ModelT, InstancedModel>) {
+            mesh = &model->meshes.back();
+        } else {
+            mesh = model->meshes.back().get();
+        }
+        const Material& surface = model->materials[materialIndex];
+        if (!mesh->hasDiffuseMap) mesh->baseColor = surface.diffuse;
+        mesh->hasRoughnessMap = hasRoughnessMap;
+        mesh->hasMetallicMap = hasMetallicMap;
+        mesh->roughness = surface.roughness;
+        mesh->metalness = surface.metalness;
+    }
+
+    if constexpr (std::is_same_v<ModelT, InstancedModel>) {
+        aiString alphaMode;
+        if (!model->meshes.empty() &&
+            material->Get(AI_MATKEY_GLTF_ALPHAMODE, alphaMode) == AI_SUCCESS) {
+            model->meshes.back().isAlphaCutout = std::string(alphaMode.C_Str()) != "OPAQUE";
+        }
+    }
 }
 
 void ModelLoader::createMesh(Model* model, std::vector<MeshVertex>& vertices,
@@ -413,7 +480,11 @@ Material ModelLoader::extractMaterial(aiMaterial* material) {
 
     material->Get(AI_MATKEY_SHININESS_STRENGTH, mat.shininessPercent);
     material->Get(AI_MATKEY_SHININESS, mat.shininess);
-    material->Get(AI_MATKEY_ROUGHNESS_FACTOR, mat.roughness);
+    if (material->Get(AI_MATKEY_ROUGHNESS_FACTOR, mat.roughness) != AI_SUCCESS &&
+        material->GetTextureCount(aiTextureType_SHININESS) > 0) {
+        mat.roughness = 1.0f;  // an FBX roughness map stands on its own
+    }
+    material->Get(AI_MATKEY_METALLIC_FACTOR, mat.metalness);
     material->Get(AI_MATKEY_TRANSPARENCYFACTOR, mat.transparencyFactor);
     material->Get(AI_MATKEY_OPACITY, mat.opacity);
     material->Get(AI_MATKEY_REFLECTIVITY, mat.reflectivity);
@@ -436,40 +507,27 @@ size_t ModelLoader::getOrCreateMaterialIndex(ModelT* model, aiMaterial* material
 }
 
 std::vector<Texture*> ModelLoader::loadMaterialTextures(aiMaterial* mat, const aiScene* scene,
-                                                        aiTextureType type) {
+                                                        aiTextureType type,
+                                                        const std::string& modelName) {
     std::vector<Texture*> textures;
     for (unsigned int i = 0; i < mat->GetTextureCount(type); i++) {
         aiString str;
         mat->GetTexture(type, i, &str);
         std::cout << "Loading texture: " << str.C_Str() << std::endl;
 
-        Texture* texture = Textures.getTexture(str.C_Str());
-
-        if (!texture) {
-            const aiTexture* embeddedTexture = scene->GetEmbeddedTexture(str.C_Str());
-            if (embeddedTexture) {
-                for (int i = 0; i < scene->mNumTextures; i++) {
-                    if (embeddedTexture == scene->mTextures[i]) {
-                        auto it = embeddedTextures.find(i);
-                        if (it != embeddedTextures.end()) {
-                            texture = it->second;
-                            textures.push_back(texture);
-                        }
-                    }
-                }
-            }
+        Texture* texture = nullptr;
+        auto [embeddedTexture, index] = scene->GetEmbeddedTextureAndIndex(str.C_Str());
+        if (embeddedTexture) {
+            // Decoded on first use, so a pack only costs the textures it needs.
+            auto [it, isNew] = embeddedTextures.try_emplace(index, nullptr);
+            if (isNew) it->second = createTextureFromEmbedded(embeddedTexture, index, modelName);
+            texture = it->second;
         } else {
-            textures.push_back(texture);
+            texture = Textures.getTexture(str.C_Str());
         }
+        if (texture) textures.push_back(texture);
     }
     return textures;
-}
-
-void ModelLoader::loadEmbeddedTextures(const aiScene* scene, const std::string& namePrefix) {
-    for (unsigned int i = 0; i < scene->mNumTextures; i++) {
-        Texture* texture = createTextureFromEmbedded(scene->mTextures[i], i, namePrefix);
-        if (texture != nullptr) embeddedTextures[i] = texture;
-    }
 }
 
 Texture* ModelLoader::createTextureFromEmbedded(const aiTexture* tex, unsigned int index,

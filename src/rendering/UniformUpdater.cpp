@@ -91,9 +91,6 @@ void updateUniforms(ShaderProgram* shader, entt::entity entity) {
         if (name == toCString(UniformName::SunPosition)) {
             updateUniform(UniformData(UniformName::SunPosition, sunState.position), shader);
         }
-        if (name == toCString(UniformName::LightPos)) {
-            updateUniform(UniformData(UniformName::LightPos, sunState.position), shader);
-        }
         if (name == toCString(UniformName::LightColor)) {
             updateUniform(UniformData(UniformName::LightColor, sunState.sunColor), shader);
         }
@@ -155,12 +152,9 @@ void updateUniforms(ShaderProgram* shader, entt::entity entity) {
             }
         }
         if (name == toCString(UniformName::SkinSlot)) {
-            if (auto* animationState = Registry.try_get<AnimationState>(entity)) {
-                updateUniform(UniformData(UniformName::SkinSlot, animationState->skinSlot), shader);
-            }
-        }
-        if (name == toCString(UniformName::Tint)) {
-            updateUniform(UniformData(UniformName::Tint, glm::vec3(1.0f)), shader);
+            auto* animationState = Registry.try_get<AnimationState>(entity);
+            int skinSlot = animationState ? animationState->skinSlot : -1;
+            updateUniform(UniformData(UniformName::SkinSlot, skinSlot), shader);
         }
         if (name == toCString(UniformName::Model)) {
             if (renderable) {
@@ -182,6 +176,16 @@ void updateTextureUniform(ShaderProgram* shader, entt::entity entity) {
         glBindTexture(GL_TEXTURE_CUBE_MAP, SceneState::irradianceMap);
         shader->setInt(toCString(UniformName::IrradianceMap), SceneState::irradianceMapTextureUnit);
     }
+    if (shader->uniformLocationCache.contains(toCString(UniformName::PrefilterMap))) {
+        glActiveTexture(GL_TEXTURE0 + SceneState::prefilterMapTextureUnit);
+        glBindTexture(GL_TEXTURE_CUBE_MAP, SceneState::prefilterMap);
+        shader->setInt(toCString(UniformName::PrefilterMap), SceneState::prefilterMapTextureUnit);
+    }
+    if (shader->uniformLocationCache.contains(toCString(UniformName::BrdfLUT))) {
+        glActiveTexture(GL_TEXTURE0 + SceneState::brdfLUTTextureUnit);
+        glBindTexture(GL_TEXTURE_2D, SceneState::brdfLUT);
+        shader->setInt(toCString(UniformName::BrdfLUT), SceneState::brdfLUTTextureUnit);
+    }
     if (shader->uniformLocationCache.contains(toCString(UniformName::SSAOBlurTexture))) {
         glActiveTexture(GL_TEXTURE0 + OcclusionMapGenerator::ssaoBlurTextureUnit);
         glBindTexture(GL_TEXTURE_2D, OcclusionMapGenerator::ssaoBlurTexture);
@@ -200,6 +204,11 @@ void updateAlphaMapUniform(ShaderProgram* shader, InstancedMesh& mesh) {
     updateUniform(UniformData(UniformName::UseAlphaMap, mesh.hasAlphaMap ? 1 : 0), shader);
 }
 
+void updateAlphaCutoutUniform(ShaderProgram* shader, InstancedMesh& mesh) {
+    if (!shader->uniformLocationCache.contains(toCString(UniformName::IsAlphaCutout))) return;
+    updateUniform(UniformData(UniformName::IsAlphaCutout, mesh.isAlphaCutout ? 1 : 0), shader);
+}
+
 void updateNormalMapUniform(ShaderProgram* shader, Mesh& mesh) {
     if (!shader->uniformLocationCache.contains(toCString(UniformName::UseNormalMap))) return;
     updateUniform(UniformData(UniformName::UseNormalMap, mesh.hasNormalMap ? 1 : 0), shader);
@@ -215,9 +224,18 @@ void updateEmissiveMapUniform(ShaderProgram* shader, Mesh& mesh) {
     updateUniform(UniformData(UniformName::UseEmissiveMap, mesh.hasEmissiveMap ? 1 : 0), shader);
 }
 
-void updateShininessMapUniform(ShaderProgram* shader, Mesh& mesh) {
-    if (!shader->uniformLocationCache.contains(toCString(UniformName::UseShininessMap))) return;
-    updateUniform(UniformData(UniformName::UseShininessMap, mesh.hasShininessMap ? 1 : 0), shader);
+void updateMaterialUniforms(ShaderProgram* shader, Mesh& mesh) {
+    auto update = [&](UniformName name, auto value) {
+        if (shader->uniformLocationCache.contains(toCString(name))) {
+            updateUniform(UniformData(name, value), shader);
+        }
+    };
+    update(UniformName::Tint, mesh.baseColor);
+    update(UniformName::UseDiffuseMap, mesh.hasDiffuseMap ? 1 : 0);
+    update(UniformName::UseRoughnessMap, mesh.hasRoughnessMap ? 1 : 0);
+    update(UniformName::UseMetallicMap, mesh.hasMetallicMap ? 1 : 0);
+    update(UniformName::RoughnessFactor, mesh.roughness);
+    update(UniformName::MetalnessFactor, mesh.metalness);
 }
 
 void updateUBO(GLuint ubo, const void* data, size_t size) {

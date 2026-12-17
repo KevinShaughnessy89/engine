@@ -5,6 +5,7 @@
 
 #include "CameraConstants.hpp"
 #include "CameraController.hpp"
+#include "components/rendering/AnimationState.hpp"
 #include "components/rendering/ViewState.hpp"
 #include "components/rendering/ChunkRenderable.hpp"
 #include "components/rendering/InstancedRenderable.hpp"
@@ -24,6 +25,7 @@
 #include "rendering/Renderer.hpp"
 #include "rendering/ShaderProgram.hpp"
 #include "rendering/ShadowState.hpp"
+#include "rendering/Texture.hpp"
 #include "rendering/UniformUpdater.hpp"
 #include "rendering/sky/SunHelper.hpp"
 
@@ -108,9 +110,16 @@ void drawFullGeometry(const InstancedCaster& caster, const glm::mat4& lightSpace
     shader->use();
     shader->setMat4("lightSpaceMatrix", lightSpaceMatrix);
 
-    // Leaf cards stay solid: the leaf texture is only 20% opaque, so cutting it out at shadow map
-    // resolution leaves almost no canopy shadow, and the quads' atlas was baked from solid cards.
+    // Leaves with a separate alpha map stay solid: that leaf texture is only 20% opaque, so cutting
+    // it out at shadow map resolution leaves almost no canopy shadow, and the quads' atlas was
+    // baked from solid cards.
     for (auto& mesh : caster.model->meshes) {
+        shader->setBool("isAlphaCutout", mesh.isAlphaCutout);
+        if (mesh.isAlphaCutout) {
+            for (Texture* texture : mesh.textures) {
+                if (texture->uniform == "textureDiffuse") texture->bindTexture(shader, 0);
+            }
+        }
         mesh.render(shader, 0, /*bindTextures=*/false);
     }
 }
@@ -345,6 +354,7 @@ void renderShadowPass() {
         for (auto entity : chunkView) {
             auto& renderable = chunkView.get<ChunkRenderable>(entity);
             shadowShader->setMat4("model", glm::mat4(1.0f));
+            shadowShader->setInt("skinSlot", -1);
             renderable.model->render(shadowShader, 0, /*ignoreCulling=*/true,
                                      /*bindTextures=*/false, GL_TRIANGLES);
         }
@@ -356,6 +366,8 @@ void renderShadowPass() {
                 continue;
 
             shadowShader->setMat4("model", UniformUpdater::calculateModelMatrix(entity));
+            auto* animation = Registry.try_get<AnimationState>(entity);
+            shadowShader->setInt("skinSlot", animation ? animation->skinSlot : -1);
             renderable.model->render(shadowShader, 0, /*bindTextures=*/false);
         }
 

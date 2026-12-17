@@ -134,6 +134,8 @@ class Texture {
     virtual void bindTexture(ShaderProgram* shader, unsigned int textureUnit = 0) = 0;
     virtual void generateFallbackTexture() = 0;
     virtual void setUniform(std::string uniform);
+    // For normal, roughness and other maps that hold numbers, not colors: turns off sRGB decoding.
+    void readAsData();
 };
 
 class Texture2D : public Texture {

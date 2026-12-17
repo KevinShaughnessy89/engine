@@ -16,7 +16,7 @@ struct KinematicBody {
     glm::vec3 acceleration{0.0f};
     glm::quat orientation{1.0f, 0.0f, 0.0f, 0.0f};
     float yaw = 0.0f;  // facing, independent of ViewState.yaw -- a body only turns, it doesn't
-                       // pitch; written by MovementController::setYaw in FIXED mode only
+                       // pitch; written by MovementController::setYaw, except in FREE mode
     glm::vec3 deltaPos{0.0f};  // per-frame requested movement; written by MovementController,
                                // consumed and reset by KinematicController::update
     MovementDirection movementDirection =
@@ -36,12 +36,15 @@ struct KinematicBody {
     float groundClearance = 0.0f;  // minimum clearance needed to clear steep slopes without
                                    // losing grounding
 
-    SphereData collisionSphere;
+    // An upright capsule standing on position. The radius is narrower than the arms reach.
+    float colliderRadius = 0.35f;
+    float colliderHeight = 1.8f;
 
-    KinematicBody() {
-        collisionSphere.radius = 0.5f;
-        collisionSphere.currentCenter = position;
-        collisionSphere.initialCenter = position;
-        collisionSphere.previousCenter = position;
+    CapsuleData capsule() const {
+        CapsuleData capsule;
+        capsule.radius = colliderRadius;
+        capsule.height = colliderHeight;
+        capsule.currentCenter = position + glm::vec3(0.0f, 0.5f * colliderHeight, 0.0f);
+        return capsule;
     }
 };

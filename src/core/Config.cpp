@@ -10,6 +10,8 @@ const std::string Config::terrainVertexPath = "src/rendering/shaders/terrain.ver
 const std::string Config::terrainFragmentPath = "src/rendering/shaders/terrain.frag";
 const std::string Config::terrainTessControlPath = "src/rendering/shaders/terrain.tesc";
 const std::string Config::terrainTessEvaluationPath = "src/rendering/shaders/terrain.tese";
+const std::string Config::grassVertexPath = "src/rendering/shaders/grass.vert";
+const std::string Config::grassFragmentPath = "src/rendering/shaders/grass.frag";
 const std::string Config::skyVertexPath = "src/rendering/shaders/sky.vert";
 const std::string Config::skyFragmentPath = "src/rendering/shaders/sky.frag";
 const std::string Config::particleVertexPath = "src/rendering/shaders/particle.vert";
@@ -25,6 +27,8 @@ const std::string Config::shadowDepthVertexPath = "src/rendering/shaders/shadowD
 const std::string Config::shadowDepthFragmentPath = "src/rendering/shaders/shadowDepth.frag";
 const std::string Config::instancedShadowDepthVertexPath =
     "src/rendering/shaders/instancedShadowDepth.vert";
+const std::string Config::instancedShadowDepthFragmentPath =
+    "src/rendering/shaders/instancedShadowDepth.frag";
 const std::string Config::imposterShadowDepthVertexPath =
     "src/rendering/shaders/imposterShadowDepth.vert";
 const std::string Config::imposterShadowDepthFragmentPath =
@@ -35,6 +39,8 @@ const std::string Config::instancedModelFragmentPath =
     "src/rendering/shaders/instancedModel.frag";
 const std::string Config::irradianceVertexPath = "src/rendering/shaders/sky.vert";
 const std::string Config::irradianceFragmentPath = "src/rendering/shaders/convolution.frag";
+const std::string Config::prefilterFragmentPath = "src/rendering/shaders/prefilter.frag";
+const std::string Config::brdfLUTFragmentPath = "src/rendering/shaders/brdfLUT.frag";
 const std::string Config::imposterBakeFragmentPath = "src/rendering/shaders/imposterBake.frag";
 const std::string Config::imposterModelVertexPath =
     "src/rendering/shaders/imposterModel.vert";

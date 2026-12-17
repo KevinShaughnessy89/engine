@@ -10,7 +10,8 @@ uniform sampler2D textureDisplacement;
 // Must match terrain.tese's values -- this pass feeds SSAO/depth, so its displaced geometry has
 // to agree with what the main color pass actually renders, or AO reads as offset from the surface.
 float displacementScale = 0.40;
-float displacementMidLevel = 0.5;
+// The displacement texture's average, so bumps don't shift the ground off the collision height.
+float displacementMidLevel = 0.372;
 float tileScale = 4.0;  // must match terrain.tese, or SSAO sees different bumps than are drawn
 
 uniform mat4 model;
@@ -22,7 +23,9 @@ uniform float chunkWorldSize;       // TerrainConfig::gridSize, set from C++ eac
 uniform float lod2Stride;           // TerrainConfig::lod2Stride: LOD2 vertex spacing in cells
 
 vec3 normalAt(vec2 worldXZ) {
-    vec2 xz = texture(normalMapBuffer, worldXZ / (worldTexelSize * normalMapBufferSize)).rg;
+    // Texel centers sit on the grid vertices, hence the half-texel shift.
+    vec2 xz =
+        texture(normalMapBuffer, (worldXZ / worldTexelSize + 0.5) / normalMapBufferSize).rg;
     return vec3(xz.x, sqrt(max(0.0, 1.0 - xz.x * xz.x - xz.y * xz.y)), xz.y);
 }
 

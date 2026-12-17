@@ -12,6 +12,8 @@ class ShaderProgram {
     ShaderProgram() {}
     ShaderProgram(std::string vertexPath, std::string fragmentPath,
                   std::string tessControlPath = "", std::string tessEvaluationPath = "");
+    // Reads a shader file, pasting in any `#include "file.glsl"` line; paths are relative to it.
+    static std::string loadSource(const std::string& path);
     GLint getUniformLocation(const char* name);
     void cacheActiveUniforms();
     void use();

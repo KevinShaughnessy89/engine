@@ -1,6 +1,7 @@
-#pragma once;
+#pragma once
 
 #include "Acceleration.hpp"
+#include "ContactMaterial.hpp"
 #include "Damping.hpp"
 #include "Force.hpp"
 #include "Inertia.hpp"

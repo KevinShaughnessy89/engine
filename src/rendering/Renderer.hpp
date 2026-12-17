@@ -35,10 +35,12 @@ class Renderer {
 
     ImageBasedLighting imageBasedLighting;
 
-    // Sky then sun first: neither writes depth, so everything after draws over them.
+    // Sky then sun first: neither writes depth, so everything after draws over them. Grass comes
+    // before terrain so the ground behind it is never shaded.
     std::vector<RenderLayerConfig> renderOrder = {
         {RenderLayer::Skybox, ShaderType::Sky},
         {RenderLayer::Sun, ShaderType::Sun},
+        {RenderLayer::Grass, ShaderType::Grass},
         {RenderLayer::Terrain, ShaderType::Terrain},
         {RenderLayer::Objects, ShaderType::Model},
         {RenderLayer::Animated, ShaderType::AnimatedModel},

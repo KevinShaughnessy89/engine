@@ -282,6 +282,19 @@ void Texture::setUniform(std::string uniform) {
     this->uniform = uniform;
 }
 
+void Texture::readAsData() {
+    glBindTexture(GL_TEXTURE_2D, textureID);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SRGB_DECODE_EXT, GL_SKIP_DECODE_EXT);
+
+    // A one-channel image fills only red; copy it so shaders can read the glTF channels from it.
+    GLint greenBits = 0;
+    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_GREEN_SIZE, &greenBits);
+    if (greenBits == 0) {
+        GLint swizzle[4] = {GL_RED, GL_RED, GL_RED, GL_ONE};
+        glTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_RGBA, swizzle);
+    }
+}
+
 TextureDataArray2D::TextureDataArray2D(const std::string& name, int layerCount,
                                        const std::string& uniform)
     : Texture(name, uniform), width(0), height(0), layerCount(layerCount), nextFreeLayer(0) {
@@ -299,7 +312,11 @@ void TextureDataArray2D::loadTexture(const std::string& texturePath) {
         glGenTextures(1, &textureID);
         glBindTexture(GL_TEXTURE_2D_ARRAY, textureID);
         glObjectLabel(GL_TEXTURE, textureID, -1, name.c_str());
-        glTexStorage3D(GL_TEXTURE_2D_ARRAY, 1, GL_RGBA8, width, height, layerCount);
+        // Without mips, normal maps shimmer in the distance.
+        int mipLevels = static_cast<int>(std::floor(std::log2(std::max(width, height)))) + 1;
+        glTexStorage3D(GL_TEXTURE_2D_ARRAY, mipLevels, GL_RGBA8, width, height, layerCount);
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     } else {
         glBindTexture(GL_TEXTURE_2D_ARRAY, textureID);
     }
@@ -315,12 +332,13 @@ void TextureDataArray2D::loadTexture(const std::string& texturePath) {
     } else {
         GLenum format = newTextureData->nrChannels == 4 ? GL_RGBA : GL_RGB;
         glTexSubImage3D(GL_TEXTURE_2D_ARRAY,
-                        0,                    // mip level -- storage above only has level 0
+                        0,                    // mip level -- the rest are generated below
                         0, 0, nextFreeLayer,  // xoffset, yoffset, zoffset (layer)
                         width, height, 1,     // width, height, depth=1 layer
                         format, GL_UNSIGNED_BYTE, newTextureData->data.get());
     }
     nextFreeLayer++;
+    glGenerateMipmap(GL_TEXTURE_2D_ARRAY);
 
     delete newTextureData;
 }

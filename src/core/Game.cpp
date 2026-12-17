@@ -269,9 +269,12 @@ bool Game::init() {
     clock240->registerCallback([](float deltaTime) {
         static ShapeUpdater shapeUpdater;
         float dt = static_cast<float>(deltaTime) / 1e9;
-        Physics.runPhysics(dt);
+        // Contacts are solved between the two halves, so a body never moves with a velocity the
+        // ground was about to cancel. Otherwise boxes creep down slopes they should hold on.
+        Physics.integrateVelocities(dt);
         shapeUpdater.update();
-        Collision.processCollisions(dt);
+        Collision.processCollisions();
+        Physics.integratePositions(dt);
     });
 
     // EVENT HANDLING
@@ -339,6 +342,7 @@ void Game::prewarmComponentStorage() {
     Registry.storage<Inertia>();
     Registry.storage<Orientation>();
     Registry.storage<Sleep>();
+    Registry.storage<ContactMaterial>();
     Registry.storage<Torque>();
     Registry.storage<SunState>();
     Registry.storage<SkyState>();

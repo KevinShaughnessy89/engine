@@ -27,7 +27,7 @@ class OBB {
     // Contact manifolds
     static void populateContactManifoldWithOBB(const OBBData& obb, const OBBData& other,
                                                ContactManifold& manifold,
-                                               const CollisionResult& result) {}
+                                               const CollisionResult& result);
 
     static void populateContactManifoldWithPlane(const OBBData& obb, const PlaneData& plane,
                                                  ContactManifold& manifold,

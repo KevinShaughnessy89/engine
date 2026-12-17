@@ -40,6 +40,9 @@ struct GLStateFlags {
                 // Writes its alpha straight through: that's the sun mask Renderer::blur() reads.
                 flags.blend = false;
                 break;
+            case RenderLayer::Grass:
+                flags.cullFace = false;
+                break;
             case RenderLayer::InstancedObjects:
                 flags.blend = true;
                 flags.blendSrcFactor = GL_SRC_ALPHA;

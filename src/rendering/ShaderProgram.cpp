@@ -1,69 +1,58 @@
 #include "ShaderProgram.hpp"
 
 #include <fstream>
+#include <set>
 
 #include "UniformName.hpp"
 #include "core/PrecompiledHeader.hpp"
 
-ShaderProgram::ShaderProgram(std::string vertexPath, std::string fragmentPath,
-                             std::string tessControlPath, std::string tessEvaluationPath) {
-    // 1. retrieve the vertex/fragment source code from filepath
-    std::string vertexCode;
-    std::string fragmentCode;
-    std::string tessControlCode;
-    std::string tessEvaluationCode;
-    std::ifstream vShaderFile;
-    std::ifstream fShaderFile;
-    std::ifstream tessControlFile;
-    std::ifstream tessEvaluationFile;
-    const char* vShaderCode;
-    const char* fShaderCode;
-    const char* tcShaderCode;
-    const char* teShaderCode;
-    // ensure ifstream objects can throw exceptions:
-    vShaderFile.exceptions(std::ifstream::failbit | std::ifstream::badbit);
-    fShaderFile.exceptions(std::ifstream::failbit | std::ifstream::badbit);
-    tessControlFile.exceptions(std::ifstream::failbit | std::ifstream::badbit);
-    tessEvaluationFile.exceptions(std::ifstream::failbit | std::ifstream::badbit);
-    try {
-        // open files
-        vShaderFile.open(Config::ProjectRootDir + "/" + vertexPath);
-        fShaderFile.open(Config::ProjectRootDir + "/" + fragmentPath);
-        std::stringstream vShaderStream, fShaderStream;
-        // read file's buffer contents into streams
-        vShaderStream << vShaderFile.rdbuf();
-        fShaderStream << fShaderFile.rdbuf();
-        // close file handlers
-        vShaderFile.close();
-        fShaderFile.close();
-        // convert stream into string
-        vertexCode = vShaderStream.str();
-        fragmentCode = fShaderStream.str();
-        // if tessellation control shader path is present, also load it
-        if (tessControlPath != "") {
-            tessControlFile.open(Config::ProjectRootDir + "/" + tessControlPath);
-            std::stringstream tcShaderStream;
-            tcShaderStream << tessControlFile.rdbuf();
-            tessControlFile.close();
-            tessControlCode = tcShaderStream.str();
-        }
-        // if tessellation evaluation shader path is present, also load it
-        if (tessEvaluationPath != "") {
-            tessEvaluationFile.open(Config::ProjectRootDir + "/" + tessEvaluationPath);
-            std::stringstream teShaderStream;
-            teShaderStream << tessEvaluationFile.rdbuf();
-            tessEvaluationFile.close();
-            tessEvaluationCode = teShaderStream.str();
-        }
-    } catch (std::ifstream::failure& e) {
-        std::cout << "ERROR::SHADER::FILE_NOT_SUCCESSFULLY_READ: " << e.what() << strerror(errno)
-                  << std::endl;
+namespace {
+void appendSource(const std::string& path, std::set<std::string>& included, std::string& source) {
+    std::ifstream file(Config::ProjectRootDir + "/" + path);
+    if (!file.is_open()) {
+        std::cout << "ERROR::SHADER::FILE_NOT_SUCCESSFULLY_READ: " << path << std::endl;
+        return;
     }
 
-    vShaderCode = vertexCode.c_str();
-    fShaderCode = fragmentCode.c_str();
-    if (tessControlPath != "") tcShaderCode = tessControlCode.c_str();
-    if (tessEvaluationPath != "") teShaderCode = tessEvaluationCode.c_str();
+    std::string directory = path.substr(0, path.find_last_of('/') + 1);
+    std::string line;
+    for (int lineNumber = 1; std::getline(file, line); lineNumber++) {
+        if (!line.starts_with("#include")) {
+            source += line + "\n";
+            continue;
+        }
+        size_t open = line.find('"');
+        size_t close = line.rfind('"');
+        std::string includePath = directory + line.substr(open + 1, close - open - 1);
+        // Once each, so two files can both include a third.
+        if (included.insert(includePath).second) {
+            source += "#line 1\n";
+            appendSource(includePath, included, source);
+        }
+        // Keeps the line numbers in compile errors pointing at the right line of this file.
+        source += "#line " + std::to_string(lineNumber + 1) + "\n";
+    }
+}
+}  // namespace
+
+std::string ShaderProgram::loadSource(const std::string& path) {
+    std::set<std::string> included;
+    std::string source;
+    appendSource(path, included, source);
+    return source;
+}
+
+ShaderProgram::ShaderProgram(std::string vertexPath, std::string fragmentPath,
+                             std::string tessControlPath, std::string tessEvaluationPath) {
+    std::string vertexCode = loadSource(vertexPath);
+    std::string fragmentCode = loadSource(fragmentPath);
+    std::string tessControlCode = tessControlPath.empty() ? "" : loadSource(tessControlPath);
+    std::string tessEvaluationCode =
+        tessEvaluationPath.empty() ? "" : loadSource(tessEvaluationPath);
+    const char* vShaderCode = vertexCode.c_str();
+    const char* fShaderCode = fragmentCode.c_str();
+    const char* tcShaderCode = tessControlCode.c_str();
+    const char* teShaderCode = tessEvaluationCode.c_str();
     // 2. compile shaders
     unsigned int vertex, fragment, tessControl, tessEvaluation;
     // vertex shader

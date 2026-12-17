@@ -1,5 +1,8 @@
 #version 420 core
 
+#include "pbr.glsl"
+#include "shadows.glsl"
+
 out vec4 FragColor;
 
 in vec2 TexCoords;
@@ -12,29 +15,43 @@ uniform vec3 tint;
 uniform sampler2D textureDiffuse;
 uniform sampler2D textureNormal;
 uniform sampler2D textureSpecular;
-uniform sampler2D textureShininess;
+uniform sampler2D textureRoughness;
+uniform sampler2D textureMetallic;
 uniform sampler2D textureEmissive;
-uniform samplerCube irradianceMap;
 uniform sampler2D ssaoBlurTexture;
 
+uniform bool useDiffuseMap;
 uniform bool useNormalMap;
 uniform bool useSpecularMap;
-uniform bool useShininessMap;
+uniform bool useRoughnessMap;
+uniform bool useMetallicMap;
 uniform bool useEmissiveMap;
 
-uniform vec3 lightPos;
+uniform float roughnessFactor;
+uniform float metalnessFactor;
+
+uniform mat4 view;
+uniform vec3 sunPosition;
 uniform vec3 viewPos;
 uniform vec3 sunColor;
 uniform float ambientStrength;
 uniform float screenWidth;
 uniform float screenHeight;
 
-// Shininess maps are typically stored as a normalized gloss value; remap to a Blinn-Phong exponent.
-const float minShininess = 4.0;
-const float maxShininess = 256.0;
+// Older models have only a specular map. Only bare metal is painted near white in one, so
+// brightness splits metal from the rest, and shinier also means smoother.
+Surface surfaceFromSpecularMap(vec3 normal, vec3 albedo, vec3 specular) {
+    float shine = max(specular.r, max(specular.g, specular.b));
+    float metalness = smoothstep(0.6, 0.85, shine);
+    Surface surface = makeSurface(normal, albedo, mix(0.85, 0.35, shine), metalness);
+    // The color map is too dark to be a metal's color, so half of it comes from the specular map.
+    surface.F0 = mix(vec3(0.04), 0.5 * (albedo + specular * specular), metalness);
+    return surface;
+}
 
 void main() {
-    vec4 texColor = texture(textureDiffuse, TexCoords);
+    // Without the check, a mesh with no texture shows whichever one was bound last.
+    vec4 texColor = useDiffuseMap ? texture(textureDiffuse, TexCoords) : vec4(1.0);
     if (texColor.a < 0.1) {
         discard;
     }
@@ -48,38 +65,33 @@ void main() {
         B = -B;
     }
 
-    vec3 norm;
+    vec3 norm = N;
     if (useNormalMap) {
-        mat3 TBN = mat3(T, B, N);
-        vec3 normalSample = texture(textureNormal, TexCoords).rgb * 2.0 - 1.0;
-        norm = normalize(TBN * normalSample);
+        norm = normalize(mat3(T, B, N) * (texture(textureNormal, TexCoords).rgb * 2.0 - 1.0));
+    }
+
+    Surface surface;
+    if (useSpecularMap && !useRoughnessMap) {
+        surface = surfaceFromSpecularMap(norm, albedo, texture(textureSpecular, TexCoords).rgb);
     } else {
-        norm = N;
+        // glTF packs both into one image: roughness in green, metalness in blue.
+        float roughness = roughnessFactor;
+        float metalness = metalnessFactor;
+        if (useRoughnessMap) roughness *= texture(textureRoughness, TexCoords).g;
+        if (useMetallicMap) metalness *= texture(textureMetallic, TexCoords).b;
+        surface = makeSurface(norm, albedo, roughness, metalness);
     }
 
     vec3 viewDir = normalize(viewPos - FragPos);
-    vec3 lightDir = normalize(lightPos - FragPos);
-    vec3 halfDir = normalize(viewDir + lightDir);
+    float ssao = texture(ssaoBlurTexture, gl_FragCoord.xy / vec2(screenWidth, screenHeight)).r;
 
-    float NdotL = max(dot(norm, lightDir), 0.0);
+    vec3 lightDir = normalize(sunPosition);
+    float viewDepth = -(view * vec4(FragPos, 1.0)).z;
+    float shadow = sunVisibility(FragPos, N, lightDir, viewDepth);
 
-    vec3 specularColor = useSpecularMap ? texture(textureSpecular, TexCoords).rgb : vec3(0.0);
-    float shininess = useShininessMap
-                          ? mix(minShininess, maxShininess, texture(textureShininess, TexCoords).r)
-                          : minShininess;
-    float specAngle = max(dot(norm, halfDir), 0.0);
-    float specFactor = NdotL > 0.0 ? pow(specAngle, shininess) : 0.0;
-    vec3 specular = specularColor * specFactor * sunColor;
+    vec3 result = sunLight(surface, viewDir, lightDir, sunColor) * shadow +
+                  skyLight(surface, viewDir) * ambientStrength * ssao;
+    if (useEmissiveMap) result += texture(textureEmissive, TexCoords).rgb;
 
-    vec3 diffuse = albedo * sunColor * NdotL;
-
-    vec2 screenUV = vec2(gl_FragCoord.x / screenWidth, gl_FragCoord.y / screenHeight);
-    float ssao = texture(ssaoBlurTexture, screenUV).r;
-    vec3 irradiance = texture(irradianceMap, norm).rgb;
-    vec3 ambient = irradiance * albedo * ambientStrength * ssao;
-
-    vec3 emissive = useEmissiveMap ? texture(textureEmissive, TexCoords).rgb : vec3(0.0);
-
-    vec3 result = ambient + diffuse + specular + emissive;
     FragColor = vec4(result, texColor.a);
 }

@@ -1,18 +1,36 @@
 #pragma once
 
-class TextureCube;
+#include "components/rendering/SunState.hpp"
 
+class ShaderProgram;
+
+// Turns the sky into light: a blurred copy for diffuse (irradiance), and a set of increasingly
+// blurred reflections for specular (prefilter), refreshed as the sun moves.
 class ImageBasedLighting {
    public:
-    ImageBasedLighting() = default;
-    ~ImageBasedLighting() = default;
-
-    GLuint environmentCubeMap, captureFBO, captureRBO, cubeVAO, cubeVBO, irradianceMap,
-        irradianceFBO, irradianceRBO;
-
     void init();
+    // Does one small step of a refresh per call, and nothing once the maps match the sky.
+    void update();
+
+    static constexpr int environmentSize = 128;
+    static constexpr int irradianceSize = 32;
+    static constexpr int prefilterSize = 64;
+    static constexpr int prefilterMipCount = 5;  // must match PREFILTER_LAST_MIP in pbr.glsl
+    static constexpr int brdfLUTSize = 128;
+
+   private:
+    static constexpr int refreshStepCount = 2 + prefilterMipCount;
+
+    void runRefreshStep(int step);
     void generateEnvironmentMap();
     void generateIrradianceMap();
-    void render();
-    void renderCube();
+    void generatePrefilterMip(int mip);
+    void generateBrdfLUT();
+    void renderToCube(ShaderProgram* shader, GLuint cubeMap, int mip, int size);
+    GLuint createCubeMap(int size, int mipCount);
+    bool isSkyOutdated() const;
+
+    GLuint captureFBO = 0, cubeVAO = 0, cubeVBO = 0;
+    SunState capturedSun;
+    int nextStep = refreshStepCount;  // refreshStepCount means no refresh is under way
 };

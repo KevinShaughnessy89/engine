@@ -16,7 +16,6 @@ enum class UniformName : int {
     LightSpaceMatrix,
     SunColor,
     Intensity,
-    LightPos,
     UseNormalMap,
     View,
     Projection,
@@ -32,22 +31,31 @@ enum class UniformName : int {
     ScreenWidth,
     ScreenHeight,
     UseAlphaMap,
+    IsAlphaCutout,
     SkinSlot,
     Tint,
     UseSpecularMap,
     UseEmissiveMap,
-    UseShininessMap,
+    UseDiffuseMap,
+    UseRoughnessMap,
+    UseMetallicMap,
+    RoughnessFactor,
+    MetalnessFactor,
+    PrefilterMap,
+    BrdfLUT,
     Count
 };
 
 inline constexpr const char* UniformNameStrings[static_cast<int>(UniformName::Count)] = {
     "model",           "globalMinHeight", "globalMaxHeight", "worldMin",         "worldMax",
     "viewPos",         "sunPosition",     "lightColor",      "ambientStrength",  "lightSpaceMatrix",
-    "sunColor",        "intensity",       "lightPos",        "useNormalMap",     "view",
+    "sunColor",        "intensity",       "useNormalMap",    "view",
     "projection",      "shadowMapArray",  "topColor",        "horizonColor",     "bottomColor",
     "skyColorAverage", "irradianceMap",   "gridRes",         "treeAtlasTexture", "ssaoBlurTexture",
-    "screenWidth",     "screenHeight",    "useAlphaMap",     "skinSlot",         "tint",
-    "useSpecularMap",  "useEmissiveMap",  "useShininessMap"};
+    "screenWidth",     "screenHeight",    "useAlphaMap",     "isAlphaCutout",    "skinSlot",
+    "tint",            "useSpecularMap",  "useEmissiveMap",  "useDiffuseMap",    "useRoughnessMap",
+    "useMetallicMap",
+    "roughnessFactor", "metalnessFactor", "prefilterMap",    "brdfLUT"};
 
 inline constexpr const char* toCString(UniformName name) {
     return UniformNameStrings[static_cast<int>(name)];

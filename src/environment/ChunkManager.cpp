@@ -16,6 +16,7 @@
 
 bool ChunkManager::sampleBakedHeight(float x, float z, float& outHeight) const {
     glm::ivec2 gridCoords = GridHelper::worldToChunkIndex(glm::vec3(x, 0.0f, z));
+    std::shared_lock lock(chunkModel.heightMapsMutex);
     auto it = chunkModel.heightMaps.find(gridCoords);
     if (it == chunkModel.heightMaps.end()) return false;
 
@@ -51,8 +52,8 @@ uint32_t ChunkManager::hash(uint32_t x) {
 void ChunkManager::init() {
     // Collision capacity covers destructGrids()'s 2 * lookUpRadius hysteresis window; render
     // capacity covers the wide renderRadius window (+2 rings of destruct hysteresis).
-    chunkModel.initialize(TerrainConfig::collisionCapacity, TerrainConfig::renderCapacity);
-    Triangles.initialize(TerrainConfig::collisionCapacity);
+    chunkModel.initialize(TerrainConfig::collisionCapacity(), TerrainConfig::renderCapacity());
+    Triangles.initialize(TerrainConfig::collisionCapacity());
 
     auto e = Registry.create();
     Registry.emplace<ChunkRenderable>(e, &chunkModel, Display.getTerrainShaderID(),
@@ -62,8 +63,7 @@ void ChunkManager::init() {
     genPipeline.isLoaded = false;
     genPipeline.isLoading = true;
 
-    // Prime the full render window up front so the horizon is populated when the world opens.
-    lookAhead(TerrainConfig::renderRadius);
+    lookAhead(currentLoadRadius());
     std::cout << "Completed initial lookAhead" << std::endl;
 }
 
@@ -97,10 +97,10 @@ void ChunkManager::regenerateTerrain() {
     genPipeline.isLoaded = false;
     genPipeline.isLoading = true;
 
-    chunkModel.initialize(TerrainConfig::collisionCapacity, TerrainConfig::renderCapacity);
-    Triangles.initialize(TerrainConfig::collisionCapacity);
+    chunkModel.initialize(TerrainConfig::collisionCapacity(), TerrainConfig::renderCapacity());
+    Triangles.initialize(TerrainConfig::collisionCapacity());
 
-    lookAhead(TerrainConfig::renderRadius);
+    lookAhead(currentLoadRadius());
 
     if (Game::clock120) Game::clock120->start();
     if (Game::clock240) Game::clock240->start();
@@ -110,7 +110,7 @@ void ChunkManager::update() {
     ZoneScoped;
     {
         ZoneScopedN("ChunkManager::update: lookAhead");
-        lookAhead(TerrainConfig::renderRadius);
+        lookAhead(currentLoadRadius());
     }
     {
         ZoneScopedN("ChunkManager::update: destructGrids");
@@ -138,6 +138,12 @@ void ChunkManager::update() {
         // }
     }
 }
+
+int ChunkManager::currentLoadRadius() const {
+    if (genPipeline.isLoaded) return TerrainConfig::renderRadius;
+    return std::min(TerrainConfig::initialLoadRadius, TerrainConfig::renderRadius);
+}
+
 void ChunkManager::lookAhead(int lookUpRadius) {
     ZoneScoped;
     ViewState& view = Registry.get<ViewState>(CameraController::activeCamera);
@@ -252,7 +258,10 @@ void ChunkManager::destructGrids() {
             didRun = true;
             destructedCount++;
             chunkModel.unloadChunk(static_cast<int>(i));
-            chunkModel.heightMaps.erase(gridCoords);
+            {
+                std::unique_lock lock(chunkModel.heightMapsMutex);
+                chunkModel.heightMaps.erase(gridCoords);
+            }
             chunkCollisionGrid.erase(gridCoords);
             loadedChunks.erase(gridCoords);
             Triangles.remove(gridCoords);

@@ -9,7 +9,8 @@ struct Material {
     glm::vec3 specular = glm::vec3(0.8f);
     float shininessPercent = 0.25f;
     float shininess = 36.0f;
-    float roughness = 0.4f;
+    float roughness = 0.6f;
+    float metalness = 0.0f;
     glm::vec3 transparent = glm::vec3(0.0f);
     float transparencyFactor = 0.0f;
     float opacity = 1.0f;

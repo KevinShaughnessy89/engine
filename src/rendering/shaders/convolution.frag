@@ -1,34 +1,24 @@
 #version 460
 
+#include "importanceSampling.glsl"
+
 out vec4 FragColor;
 in vec3 worldPosition;
 
 uniform samplerCube environmentMap;
 
-const float PI = 3.14159265359;
+const uint SAMPLE_COUNT = 64u;
+// Reading a blurred mip lets few samples cover the whole hemisphere without noise.
+const float SAMPLE_MIP = 3.0;
 
+// Diffuse sky light. Sample directions are already cosine-weighted, so a plain average is enough.
 void main() {
-    vec3 N = normalize(worldPosition);
-    vec3 irradiance = vec3(0.0);
-
-    // cross(up, N) degenerates to a zero vector when N is (anti)parallel to up -- the +Y/-Y face
-    // centers -- so switch reference axes there.
-    vec3 up = abs(N.y) < 0.999 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
-    vec3 right = normalize(cross(up, N));
-    up = normalize(cross(N, right));
-
-    float sampleDelta = 0.025;
-    float nrSamples = 0.0;
-    for (float phi = 0.0; phi < 2.0 * PI; phi += sampleDelta) {
-        for (float theta = 0.0; theta < 0.5 * PI; theta += sampleDelta) {
-            vec3 tangentSample = vec3(sin(theta) * cos(phi), sin(theta) * sin(phi), cos(theta));
-            vec3 sampleVec = tangentSample.x * right + tangentSample.y * up + tangentSample.z * N;
-
-            irradiance += texture(environmentMap, sampleVec).rgb * cos(theta) * sin(theta);
-            nrSamples++;
-        }
+    mat3 basis = basisAround(normalize(worldPosition));
+    vec3 total = vec3(0.0);
+    for (uint i = 0u; i < SAMPLE_COUNT; ++i) {
+        vec2 u = hammersley(i, SAMPLE_COUNT);
+        vec3 direction = basis * directionFrom(sqrt(1.0 - u.y), 2.0 * PI * u.x);
+        total += textureLod(environmentMap, direction, SAMPLE_MIP).rgb;
     }
-
-    irradiance = PI * irradiance * (1.0 / float(nrSamples));
-    FragColor = vec4(irradiance, 1.0);
+    FragColor = vec4(total / float(SAMPLE_COUNT), 1.0);
 }
