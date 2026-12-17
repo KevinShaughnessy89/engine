@@ -52,7 +52,6 @@ glm::mat4 calculateModelMatrix(entt::entity entity) {
     }
 }
 
-static int noSpam = 0;
 void updateUniforms(ShaderProgram* shader, entt::entity entity) {
     auto uniforms = shader->uniformLocationCache;
     auto& view = Registry.get<ViewState>(CameraController::activeCamera);
@@ -63,11 +62,9 @@ void updateUniforms(ShaderProgram* shader, entt::entity entity) {
     auto* terrainTreeImposter = Registry.try_get<TerrainTreeImposter>(entity);
 
     for (const auto& [name, location] : uniforms) {
-        if (location == -1 && noSpam++ % 100 == 0) {
-            std::cerr
-                << "Warning: uniform '" << name
-                << "'attempting to be updated but doesn't exist or is not used in shader program."
-                << std::endl;
+        // A texture the mesh carries (e.g. textureSpecular) can be absent from whichever shader
+        // pass is currently bound (e.g. a depth/G-buffer pass) -- harmless, so skip silently.
+        if (location == -1) {
             continue;
         }
 

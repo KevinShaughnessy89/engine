@@ -4,10 +4,10 @@
 layout(std140, binding = 0) uniform CascadeData {
     mat4 lightSpaceMatrices[4];  // bump alongside ShadowState::shadowCascadeCount
     vec4 cascadeSplits;
+    vec4 cascadeBiases;  // ~2 shadow texels per cascade, in that cascade's [0,1] depth units
 };
 
 layout(location = 0) out vec4 FragColor;
-layout(location = 1) out vec4 BrightColor;
 
 const int DEFAULT_LAYER = 0;
 const int ROCKY_INCLINE = 1;
@@ -119,7 +119,11 @@ float calculateShadow(vec3 fragPosWorld, vec3 normal) {
     // clamping, currentDepth can exceed every possible pcfDepth, so every out-of-box fragment
     // would register as "in shadow" instead of inheriting the border's "not in shadow" default.
     float currentDepth = clamp(projCoords.z, 0.0, 1.0);
-    float bias = max(0.05 * (1.0 - dot(normal, lightDir)), 0.003);
+    // A shadow texel spans more depth the more the surface tilts away from the light (tan of the
+    // angle), so the per-cascade bias grows with it.
+    float cosTheta = clamp(dot(normal, lightDir), 0.05, 1.0);
+    float tanTheta = sqrt(1.0 - cosTheta * cosTheta) / cosTheta;
+    float bias = cascadeBiases[cascadeIndex] * (1.0 + min(tanTheta, 4.0));
 
     float shadow = 0.0;
     vec2 texelSize = 1.0 / vec2(textureSize(shadowMapArray, 0).xy);
@@ -219,7 +223,6 @@ void main() {
     if (DEBUG_SHOW_SLOPE) {
         float debugSlope = 1.0 - dot(geometryNormal, vec3(0.0, 1.0, 0.0));
         FragColor = vec4(vec3(debugSlope), 1.0);
-        BrightColor = vec4(0.0);
         return;
     }
 
@@ -233,7 +236,6 @@ void main() {
 
     if (DEBUG_SHOW_ALBEDO) {
         FragColor = vec4(baseColor, 1.0);
-        BrightColor = vec4(0.0);
         return;
     }
 
@@ -256,5 +258,4 @@ void main() {
     vec3 result = Lo + diffuseAmbient;
 
     FragColor = vec4(result, 1.0);  // 5 (F_Schlick result, vec3)
-    BrightColor = vec4(0.0);
 }

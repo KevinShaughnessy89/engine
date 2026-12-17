@@ -4,6 +4,7 @@
 #include <glm/ext/vector_float3.hpp>
 #include <glm/gtc/matrix_access.hpp>
 #include <tracy/Tracy.hpp>
+#include <tracy/TracyOpenGL.hpp>
 
 #include "CameraConstants.hpp"
 #include "CameraController.hpp"
@@ -14,6 +15,7 @@
 #include "components/rendering/InstanceLOD.hpp"
 #include "components/rendering/InstancedRenderable.hpp"
 #include "components/rendering/Renderable.hpp"
+#include "components/rendering/SunState.hpp"
 #include "components/rendering/ViewState.hpp"
 #include "core/Core.hpp"
 #include "core/PrecompiledHeader.hpp"
@@ -50,15 +52,12 @@ void Renderer::updateFramebufferWindowSize() {
     glBindTexture(GL_TEXTURE_2D, sceneTex);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, windowWidth, windowHeight, 0, GL_RGBA, GL_FLOAT,
                  NULL);
-    glBindTexture(GL_TEXTURE_2D, brightTex);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, windowWidth, windowHeight, 0, GL_RGBA, GL_FLOAT,
-                 NULL);
 
     for (int i = 0; i < 2; ++i) {
         glBindFramebuffer(GL_FRAMEBUFFER, pingpongFBO[i]);
         glBindTexture(GL_TEXTURE_2D, pingpongTex[i]);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, windowWidth, windowHeight, 0, GL_RGBA, GL_FLOAT,
-                     nullptr);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, bloomWidth(), bloomHeight(), 0, GL_RGBA,
+                     GL_FLOAT, nullptr);
     }
 
     glBindFramebuffer(GL_FRAMEBUFFER, sceneFBO);
@@ -310,15 +309,20 @@ void Renderer::renderBatches(double deltaTime) {
 
     DebugState::layerRenderStats.clear();
 
-    // Must run before shadow/occlusion below -- they draw this frame's culled instance buffers.
+    {
+        ZoneScopedN("renderBatches: shadow pass");
+        TracyGpuZone("shadow pass");
+        ShadowMapGenerator::renderShadowPass();
+    }
+
+    // After the shadow pass, which fills the instance buffers with its own list, and before the
+    // occlusion and main passes, which draw this camera-culled one.
     getBatches(batches, instancedBatches);
 
     {
-        ZoneScopedN("renderBatches: shadow pass");
-        ShadowMapGenerator::renderShadowPass();
-    }
-    {
         ZoneScopedN("renderBatches: occlusion map");
+        ZoneValue(windowWidth);
+        TracyGpuZone("occlusion map");
         OcclusionMapGenerator::generateOcclusionMap();
     }
 
@@ -331,13 +335,15 @@ void Renderer::renderBatches(double deltaTime) {
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glEnable(GL_FRAMEBUFFER_SRGB);
 
-    GLuint attachments[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
-    glDrawBuffers(2, attachments);  // Enable MRT for this draw call
+    // Scene alpha is a mask of the visible sun, for bloom. The sun writes 1, and everything drawn
+    // over it scales the mask down by how opaque it is instead of writing alpha of its own.
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE_MINUS_SRC_ALPHA);
 
     for (const auto currentBatch : renderOrder) {
         ZoneScopedN("renderBatches: layer");
         const char* layerName = renderLayerToString(currentBatch.layer);
         ZoneText(layerName, strlen(layerName));
+        TracyGpuZoneTransient(gpuLayerZone, layerName, true);
 
         auto& renderableEntities = batches[currentBatch.layer];
         auto& instancedRenderableEntities = instancedBatches[currentBatch.layer];
@@ -408,6 +414,7 @@ void Renderer::renderBatches(double deltaTime) {
             drawAxisLines(shader);
         }
     }
+    glBlendFunc(GLState::current.blendSrcFactor, GLState::current.blendDstFactor);
     {
         ZoneScopedN("renderBatches: blur");
         renderWithBlur();
@@ -510,18 +517,9 @@ void Renderer::initializeFramebuffer() {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, sceneTex, 0);
 
-    glGenTextures(1, &brightTex);
-    glBindTexture(GL_TEXTURE_2D, brightTex);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, windowWidth, windowHeight, 0, GL_RGBA, GL_FLOAT,
-                 nullptr);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, brightTex, 0);
-
-    GLuint attachments[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
-    glDrawBuffers(2, attachments);
+    // Alpha holds the sun mask (see renderBatches); read it as 1 so debug previews stay opaque.
+    // The bloom blit copies the stored value and ignores this.
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_A, GL_ONE);
 
     GLenum err = glGetError();
     if (err != GL_NO_ERROR) {
@@ -572,12 +570,15 @@ void Renderer::initializeFramebuffer() {
         glBindFramebuffer(GL_FRAMEBUFFER, pingpongFBO[i]);
         glBindTexture(GL_TEXTURE_2D, pingpongTex[i]);
         glDrawBuffer(GL_COLOR_ATTACHMENT0);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, windowWidth, windowHeight, 0, GL_RGBA, GL_FLOAT,
-                     nullptr);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, bloomWidth(), bloomHeight(), 0, GL_RGBA,
+                     GL_FLOAT, nullptr);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        // The blit from sceneTex delivers the sun mask in alpha, so every channel reads that.
+        GLint swizzle[4] = {GL_ALPHA, GL_ALPHA, GL_ALPHA, GL_ONE};
+        glTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_RGBA, swizzle);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, pingpongTex[i],
                                0);
     }
@@ -590,35 +591,38 @@ void Renderer::renderWithBlur() {
     combine();
 }
 
+// Shrinks the sun mask, then blurs them across and down. One round leaves the glow square
+// (the footprint of the blur itself); repeating it rounds the glow off into a circle.
 void Renderer::blur() {
+    TracyGpuZone("bloom");
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, sceneFBO);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, pingpongFBO[0]);
+    glBlitFramebuffer(0, 0, windowWidth, windowHeight, 0, 0, bloomWidth(), bloomHeight(),
+                      GL_COLOR_BUFFER_BIT, GL_LINEAR);
+    GLState::setBlend(false);
+
     ShaderProgram* blurShader = Display.getBlurShader();
-
     blurShader->use();
+    blurShader->setInt("image", 0);
+    glActiveTexture(GL_TEXTURE0);
+    glViewport(0, 0, bloomWidth(), bloomHeight());
 
-    bool firstIteration = true;
-    int blurPasses = 10;
-    horizontal = false;
-
-    for (int i = 0; i < blurPasses; ++i) {
-        glBindFramebuffer(GL_FRAMEBUFFER, pingpongFBO[horizontal]);
-        glViewport(0, 0, windowWidth, windowHeight);
+    for (int pass = 0; pass < 2 * bloomBlurRounds; ++pass) {
+        int source = pass % 2;
+        glBindFramebuffer(GL_FRAMEBUFFER, pingpongFBO[1 - source]);
         glClear(GL_COLOR_BUFFER_BIT);
-        blurShader->setBool("horizontal", horizontal);
-        glActiveTexture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_2D, firstIteration ? brightTex : pingpongTex[!horizontal]);
-        blurShader->setInt("image", 0);
-        drawQuad();  // draws with current shader and texture
-
-        horizontal = !horizontal;
-        if (firstIteration) firstIteration = false;
+        blurShader->setBool("horizontal", source == 0);
+        glBindTexture(GL_TEXTURE_2D, pingpongTex[source]);
+        drawQuad();
     }
 }
 
 void Renderer::combine() {
+    TracyGpuZone("combine");
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glViewport(0, 0, windowWidth, windowHeight);
-    // Skybox (last thing drawn before this) leaves depthMask=false and depthFunc=GL_LEQUAL on
-    // GLState::current. depthMask=false means the depth clear below would silently no-op, and
+    // Whatever was drawn last decides the depth state left in GLState::current. If that left
+    // depthMask=false, the depth clear below would silently no-op, and
     // the full-screen quad would then be depth-tested against whatever's left in the default
     // framebuffer's depth buffer -- normally harmless leftover data, but a real window resize
     // (e.g. alt-enter fullscreen) makes the driver reallocate that depth buffer with fresh
@@ -637,8 +641,14 @@ void Renderer::combine() {
     combineShader->setInt("sceneTex", 0);
 
     glActiveTexture(GL_TEXTURE1);
-    glBindTexture(GL_TEXTURE_2D, pingpongTex[!horizontal]);  // final blurred bloom
+    glBindTexture(GL_TEXTURE_2D, pingpongTex[0]);  // final blurred bloom
     combineShader->setInt("bloomBlur", 1);
+
+    const SunState& sun = Registry.get<SunState>(ModelRegistry.getEntity("sun"));
+    float brightness = glm::dot(sun.sunColor, glm::vec3(0.2126f, 0.7152f, 0.0722f));
+    constexpr float glowStrength = 2.0f;
+    combineShader->setVec3("sunGlowColor", sun.sunColor * std::max(0.0f, brightness - 0.1f) *
+                                               sun.intensity * glowStrength);
 
     drawQuad();
 }

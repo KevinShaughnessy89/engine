@@ -1,5 +1,8 @@
 #include "OcclusionMapGenerator.hpp"
 
+#include <tracy/Tracy.hpp>
+#include <tracy/TracyOpenGL.hpp>
+
 #include <random>
 
 #include "DisplayState.hpp"
@@ -207,6 +210,11 @@ void OcclusionMapGenerator::generateOcclusionMap() {
         ShaderProgram* shader = renderable.layer == RenderLayer::TreeImposters
                                     ? gBufferImposterShader
                                     : gBufferInstancedShader;
+        TracyGpuZoneTransient(gpuTreeZone,
+                              renderable.layer == RenderLayer::TreeImposters
+                                  ? "occlusion: tree imposters"
+                                  : "occlusion: full trees",
+                              true);
         shader->use();
         GLState::applyState(renderable.layer, renderable.glStateFlags);
         UniformUpdater::updateUniforms(shader, entity);
@@ -243,6 +251,7 @@ void OcclusionMapGenerator::generateOcclusionMap() {
     GLState::setBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     GLState::setWireframe(false);
 
+    TracyGpuZone("occlusion: SSAO + blur");
     glBindFramebuffer(GL_FRAMEBUFFER, ssaoRawFBO);
     glClear(GL_COLOR_BUFFER_BIT);
     ssaoShader->use();

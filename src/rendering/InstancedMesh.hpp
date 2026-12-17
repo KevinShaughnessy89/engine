@@ -22,10 +22,12 @@ class InstancedMesh : public Mesh {
                   Texture* texture);
 
     void setupMesh();
-    // Uploads instancedBufferData to the GPU -- call once per frame after culling, not per draw
-    // pass, since shadow/occlusion/main all draw the same instance data via render().
+    // Uploads instancedBufferData to the GPU. Happens twice a frame: once with the shadow pass's
+    // own list, then with the camera-culled list the occlusion and main passes share.
     void uploadInstanceData();
-    void render(ShaderProgram* shader, int firstFreeTextureId = 0, bool bindTextures = true);
+    // Draws every uploaded instance from firstInstance onwards.
+    void render(ShaderProgram* shader, int firstFreeTextureId = 0, bool bindTextures = true,
+                GLuint firstInstance = 0);
 
     GLuint instancedVBO = 0;
     GLuint instancedVAO = 0;

@@ -3,7 +3,7 @@
 #include "components/collision/ShapeData.hpp"
 
 enum class MovementState { RUN, WALK };
-enum class MovementDirection { NONE, FORWARD, BACKWARD };
+enum class MovementDirection { NONE, FORWARD, BACKWARD, LEFT, RIGHT };
 
 // Movement/collision state for anything driven directly by input rather than force integration
 // (the player character's body) -- position, grounding, and the collider used to resolve against

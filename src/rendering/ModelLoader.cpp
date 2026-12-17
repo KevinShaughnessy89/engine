@@ -8,6 +8,10 @@
 
 #include "character/AnimationModelLoader.hpp"
 #include "character/AnimationRenderer.hpp"
+#include "character/IKFootCorrector.hpp"
+#include "character/PoseUtils.hpp"
+#include "components/rendering/FootIKRig.hpp"
+#include "components/rendering/FootIKState.hpp"
 #include "components/rendering/AnimationState.hpp"
 #include "components/rendering/InstancedRenderable.hpp"
 #include "components/rendering/Renderable.hpp"
@@ -162,17 +166,8 @@ void ModelLoader::createModel(ModelData& data, std::unique_ptr<Model> modelPtr,
         data.entity = e;
         Registry.emplace<Renderable>(e, modelPtr.get(), data.shaderID, data.renderLayer, true,
                                      data.forwardOffsetDegrees);
-        std::vector<BoneInfo> skeleton = AnimationModelLoader::buildSkeleton(scene->mRootNode);
-        std::vector<glm::mat4> animatedTransforms(skeleton.size());
-        auto& skeletonComponent = Registry.emplace<SkeletonComponent>(
-            e, std::move(skeleton), std::move(animatedTransforms));
-
-        for (const auto& bone : skeletonComponent.bones) {
-            if (bone.parentID == -1) {
-                skeletonComponent.parentBoneID = bone.ID;
-                break;
-            }
-        }
+        Registry.emplace<SkeletonComponent>(
+            e, PoseUtils::makeSkeleton(AnimationModelLoader::buildSkeleton(scene->mRootNode)));
         entities[data.name].push_back(e);
 
         models.push_back(std::move(modelPtr));
@@ -192,9 +187,8 @@ void ModelLoader::createInstancedModel(ModelData& data, std::unique_ptr<Instance
         data.entity = e;
         Registry.emplace<InstancedRenderable>(e, modelPtr.get(), data.shaderID, data.renderLayer,
                                               true);
-        std::vector<BoneInfo> skeleton = AnimationModelLoader::buildSkeleton(scene->mRootNode);
-        std::vector<glm::mat4> animatedTransforms(skeleton.size());
-        Registry.emplace<SkeletonComponent>(e, std::move(skeleton), std::move(animatedTransforms));
+        Registry.emplace<SkeletonComponent>(
+            e, PoseUtils::makeSkeleton(AnimationModelLoader::buildSkeleton(scene->mRootNode)));
 
         entities[data.name].push_back(e);
 
@@ -376,6 +370,10 @@ void ModelLoader::processAnimations(const ModelData& data) {
             const aiAnimation* anim = scene->mAnimations[i];
             AnimationClip clip = AnimationModelLoader::loadClip(anim);
             clip.name = animName;  // use the JSON key, not the FBX's internal track name
+            if (clip.name.starts_with("Strafe-")) {
+                clip.allowRootMotionX = true;
+                clip.allowRootMotionZ = false;
+            }
             registryEntry.clips.push_back(clip);
             registryEntry.nameToID[clip.name] = static_cast<int>(registryEntry.clips.size() - 1);
         }
@@ -384,6 +382,12 @@ void ModelLoader::processAnimations(const ModelData& data) {
     auto& animationState = Registry.emplace<AnimationState>(data.entity);
     animationState.clips = registryEntry.clips;
     animationState.nameToID = registryEntry.nameToID;
+
+    const auto& bones = Registry.get<SkeletonComponent>(data.entity).bones;
+    if (auto rig = IKFootCorrector::buildFootIKRig(bones)) {
+        Registry.emplace<FootIKRig>(data.entity, *rig);
+        Registry.emplace<FootIKState>(data.entity);
+    }
 }
 
 Material ModelLoader::extractMaterial(aiMaterial* material) {

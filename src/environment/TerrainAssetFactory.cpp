@@ -3,6 +3,7 @@
 #include "PerlinNoise.hpp"
 #include "components/rendering/InstanceLOD.hpp"
 #include "components/rendering/InstancedRenderable.hpp"
+#include "components/rendering/ShadowImposter.hpp"
 #include "components/rendering/TerrainTreeImposter.hpp"
 #include "core/Core.hpp"
 #include "environment/ChunkManager.hpp"
@@ -161,6 +162,11 @@ void TerrainAssetFactory::generateTreePlacements(
     InstancedModel* pineModel = ModelRegistry.getInstancedModel("trees", 0);
     InstancedModel* birchModel = ModelRegistry.getInstancedModel("trees", 0);
 
+    // Runs again on every terrain regeneration, so drop the previous world's trees first.
+    for (InstancedModel* model : {pineModel, birchModel, pineImposterModel, birchImposterModel}) {
+        if (model) model->allInstances.clear();
+    }
+
     int treeCount = 0;
 
     for (int x = EnvironmentState::worldMin.x; x < EnvironmentState::worldMax.x; x += 10) {
@@ -249,7 +255,9 @@ void TerrainAssetFactory::generateTreePlacements(
 
 void TerrainAssetFactory::bakeTreeImposters() {
     pineImposterModel = createTreeImposter("trees", 0, "tree_imposter_0");
-    birchImposterModel = createTreeImposter("trees", 0, "tree_imposter_1");
+    // Both types currently use the same tree model, so they share its imposter.
+    birchImposterModel = pineImposterModel;
+    imposterCenterOffset[1] = imposterCenterOffset[0];
 }
 
 InstancedModel* TerrainAssetFactory::createTreeImposter(const std::string& modelName, int index,
@@ -323,6 +331,8 @@ InstancedModel* TerrainAssetFactory::createTreeImposter(const std::string& model
             << std::endl;
     } else {
         Registry.emplace<InstanceLOD>(treeEntity, TerrainConfig::treeImposterDistanceLOD, false);
+        Registry.emplace<ShadowImposter>(treeEntity, imposterModel, center, boundingRadius,
+                                         baker.gridRes);
 
         entt::entity imposterEntity = Registry.create();
         Registry.emplace<InstancedRenderable>(imposterEntity, imposterModel,

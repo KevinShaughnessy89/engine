@@ -43,8 +43,11 @@ class ChunkModel {
     // shouldRender, for passes (e.g. the shadow map) whose visibility isn't the main camera's.
     // bindTextures should be false for depth-only passes, whose shader has no sampler uniforms to
     // bind against.
+    // primitive: GL_PATCHES needs a tessellation shader bound; without one the terrain is silently
+    // not drawn, so passes that don't tessellate must ask for GL_TRIANGLES.
     void render(ShaderProgram* shader, GLuint firstFreeTextureId, bool ignoreCulling = false,
-                bool bindTextures = true);
+                bool bindTextures = true,
+                GLenum primitive = GL_PATCHES);
     std::vector<ChunkSlot> slots;  // indexed by slot number
     std::vector<Texture*> textures;
     // Baked per-chunk heightmaps keyed by gridCoord: flat (triangleCount+3)^2 grid, GL row-major

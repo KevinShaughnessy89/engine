@@ -1,6 +1,7 @@
 #include "Game.hpp"
 
 #include <tracy/Tracy.hpp>
+#include <tracy/TracyOpenGL.hpp>
 
 #include "CommandBuffer.hpp"
 #include "Config.hpp"
@@ -219,6 +220,7 @@ bool Game::init() {
     */
 
     std::cout << "GLEW initialized.\n";
+    TracyGpuContext;
 
     std::cout << "Setting stb_image flip...\n";
     stbi_set_flip_vertically_on_load(true);
@@ -378,9 +380,11 @@ void Game::updateWorldState(double deltaTime, double currentTime) {
         ZoneScopedN("updateWorldState: input + camera");
         Input.processContinuousKeyboardInput(deltaTime);
         if (!io.WantCaptureMouse) {
-            CameraController::update(deltaTime);
+            CameraController::updateOrientation();
             systemCore->kinematicController.update(deltaTime);
             systemCore->characterController.update(deltaTime);
+            // After the body moves, so the camera doesn't trail the character by a frame.
+            CameraController::updatePosition();
         }
     }
     {
@@ -400,6 +404,7 @@ void Game::updateWorldState(double deltaTime, double currentTime) {
 
     if (!DebugState::sunManualOverride) {
         ZoneScopedN("updateWorldState: SunHelper::updateSunState");
+        if (DebugState::sunMoving) SunHelper::advanceTime(static_cast<float>(deltaTime));
         SunHelper::updateSunState(Registry.get<SunState>(ModelRegistry.getEntity("sun")));
     }
 
@@ -501,6 +506,7 @@ void Game::run() {
         {
             ZoneScopedN("Game::run: glfwSwapBuffers");
             glfwSwapBuffers(window);
+            TracyGpuCollect;
         }
         now = glfwGetTime();
         double swapTime = now - lastSwapTime;

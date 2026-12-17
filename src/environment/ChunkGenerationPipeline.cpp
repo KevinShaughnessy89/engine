@@ -14,7 +14,6 @@
 #include "entt-main/src/entt/entt.hpp"
 #include "environment/GridHelper.hpp"
 #include "rendering/CameraController.hpp"
-#include "rendering/DebugState.hpp"
 #include "rendering/InstancedModel.hpp"
 #include "rendering/SceneState.hpp"
 #include "rendering/Texture.hpp"
@@ -187,9 +186,7 @@ void ChunkGenerationPipeline::processAttributeGenerationQueue() {
 void ChunkGenerationPipeline::runPostProcessing() {
     ZoneScoped;
 
-    if (DebugState::shouldGenerateFoliage) {
-        terrainAssetFactory.generateTreePlacements(chunkCollisionGrid);
-    }
+    terrainAssetFactory.generateTreePlacements(chunkCollisionGrid);
 }
 
 void ChunkGenerationPipeline::completeAttributeGenerationQueue() {

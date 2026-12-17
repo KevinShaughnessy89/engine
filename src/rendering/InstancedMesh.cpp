@@ -137,8 +137,10 @@ void InstancedMesh::uploadInstanceData() {
     glBindBuffer(GL_ARRAY_BUFFER, 0);
 }
 
-void InstancedMesh::render(ShaderProgram* shader, int firstFreeTextureId, bool bindTextures) {
+void InstancedMesh::render(ShaderProgram* shader, int firstFreeTextureId, bool bindTextures,
+                           GLuint firstInstance) {
     ZoneScoped;
+    if (firstInstance >= instancedBufferData.size()) return;
     if (!meshSetup) {
         setupMesh();
     }
@@ -150,7 +152,7 @@ void InstancedMesh::render(ShaderProgram* shader, int firstFreeTextureId, bool b
     }
 
     glBindVertexArray(VAO);
-    glDrawElementsInstanced(GL_TRIANGLES, indices.size(), GL_UNSIGNED_INT, 0,
-                            instancedBufferData.size());
+    glDrawElementsInstancedBaseInstance(GL_TRIANGLES, indices.size(), GL_UNSIGNED_INT, 0,
+                                        instancedBufferData.size() - firstInstance, firstInstance);
     glBindVertexArray(0);
 }

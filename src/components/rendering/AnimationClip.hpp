@@ -27,4 +27,8 @@ struct AnimationClip {
     float duration;    // in seconds (convert from ticks)
     float ticksPerSecond;
     std::unordered_map<std::string, AnimationChannel> channels;  // keyed by bone name
+    // Which root-bone translation axes get consumed into body motion rather than left as
+    // cosmetic pose sway; see AnimationRenderer::advanceRootStream.
+    bool allowRootMotionX = false;
+    bool allowRootMotionZ = true;
 };

@@ -7,7 +7,8 @@ class CameraController {
    public:
     static entt::entity activeCamera;
 
-    static void update(double deltaTime);
+    static void updateOrientation();
+    static void updatePosition();
     static void init();
     static void toggleFreelook();
 

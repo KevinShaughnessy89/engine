@@ -69,15 +69,16 @@ std::vector<std::vector<glm::vec3>> generateVertices(int minX, int maxX, int min
     // heightMap indices carry a 1-sample border: index 0 == grid coord -1.
     auto lockedBorderHeight = [&](int x, int z) -> float {
         int tc = TerrainConfig::triangleCount;
-        if ((x == 0 || x == tc) && z % 4 != 0) {
-            int z0 = (z / 4) * 4;
-            float t = (z - z0) / 4.0f;
-            return glm::mix(heightAt(x + 1, z0 + 1), heightAt(x + 1, z0 + 5), t);
+        constexpr int stride = TerrainConfig::lod2Stride;
+        if ((x == 0 || x == tc) && z % stride != 0) {
+            int z0 = (z / stride) * stride;
+            float t = static_cast<float>(z - z0) / stride;
+            return glm::mix(heightAt(x + 1, z0 + 1), heightAt(x + 1, z0 + stride + 1), t);
         }
-        if ((z == 0 || z == tc) && x % 4 != 0) {
-            int x0 = (x / 4) * 4;
-            float t = (x - x0) / 4.0f;
-            return glm::mix(heightAt(x0 + 1, z + 1), heightAt(x0 + 5, z + 1), t);
+        if ((z == 0 || z == tc) && x % stride != 0) {
+            int x0 = (x / stride) * stride;
+            float t = static_cast<float>(x - x0) / stride;
+            return glm::mix(heightAt(x0 + 1, z + 1), heightAt(x0 + stride + 1, z + 1), t);
         }
         return heightAt(x + 1, z + 1);
     };
@@ -91,13 +92,11 @@ std::vector<std::vector<glm::vec3>> generateVertices(int minX, int maxX, int min
             float height = lockedBorderHeight(x, z);
 
             glm::vec3 vertex = glm::vec3(posX, height, posZ);
-            if (x % 1 == 0 && z % 1 == 0) {
-                vertices[0].emplace_back(vertex);
-            }
-            if (x % 2 == 0 && z % 2 == 0) {
+            vertices[0].emplace_back(vertex);
+            if (x % TerrainConfig::lod1Stride == 0 && z % TerrainConfig::lod1Stride == 0) {
                 vertices[1].emplace_back(vertex);
             }
-            if (x % 4 == 0 && z % 4 == 0) {
+            if (x % TerrainConfig::lod2Stride == 0 && z % TerrainConfig::lod2Stride == 0) {
                 vertices[2].emplace_back(vertex);
             }
         }

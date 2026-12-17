@@ -19,6 +19,7 @@
 #include "rendering/ModelLoader.hpp"
 #include "rendering/RenderLayer.hpp"
 #include "rendering/ShadowState.hpp"
+#include "rendering/sky/SunHelper.hpp"
 
 namespace {
 
@@ -251,7 +252,15 @@ void DebugPanel::renderDebugPanel() {
         if (ImGui::BeginTabItem("Sky")) {
             SunState& sun = Registry.get<SunState>(ModelRegistry.getEntity("sun"));
 
-            if (!sunStateCached) {
+            if (ImGui::Checkbox("Move Sun", &DebugState::sunMoving) && DebugState::sunMoving) {
+                // Hand the sun back to the simulation; stopping it caches a new baseline below.
+                DebugState::sunManualOverride = false;
+                sunStateCached = false;
+            }
+            ImGui::SameLine();
+            ImGui::Text("Time of day: %.1f h", SunHelper::timeOfDay * 24.0f);
+
+            if (!DebugState::sunMoving && !sunStateCached) {
                 cachedSunState = sun;
                 sunStateCached = true;
                 // Freeze SunHelper::updateSunState() from here on, so it stops recomputing sun
@@ -259,6 +268,8 @@ void DebugPanel::renderDebugPanel() {
                 DebugState::sunManualOverride = true;
             }
 
+            // While the sun moves these are recalculated every frame, so only show them.
+            ImGui::BeginDisabled(DebugState::sunMoving);
             ImGui::DragFloat3("Position", &sun.position.x);
             ImGui::DragFloat3("Direction", &sun.direction.x);
 
@@ -302,13 +313,14 @@ void DebugPanel::renderDebugPanel() {
                 sun.bottomColor = glm::vec3(0.0f);
                 sun.skyColorAverage = glm::vec3(0.0f);
             }
+            ImGui::EndDisabled();
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Terrain")) {
-            ImGui::Checkbox("Generate Foliage", &DebugState::shouldGenerateFoliage);
-            ImGui::Separator();
             if (ImGui::BeginTabBar("TerrainSubTabs")) {
                 if (ImGui::BeginTabItem("Rendering")) {
+                    static_assert((1 << minTriangleExponent) % TerrainConfig::lod2Stride == 0,
+                                  "Triangle Count slider must not go below lod2Stride");
                     if (pendingTriangleExponent < 0) {
                         // Round up to the next power of two if the current count isn't one
                         pendingTriangleExponent = minTriangleExponent;
@@ -465,22 +477,17 @@ void DebugPanel::renderDebugPanel() {
                 br.sceneFBO, GL_COLOR_ATTACHMENT0, br.windowWidth, br.windowHeight,
                 /*readDepth=*/true, /*previewTexture=*/br.sceneTex);
 
-            debugFramebufferRow(
-                "2. Scene pass bloom-bright output  (sceneFBO, color attachment 1 / brightTex)",
-                br.sceneFBO, GL_COLOR_ATTACHMENT1, br.windowWidth, br.windowHeight,
-                /*readDepth=*/false, /*previewTexture=*/br.brightTex);
-
-            debugFramebufferRow("3. Bloom blur buffer A  (pingpongFBO[0] / pingpongTex[0])",
-                                br.pingpongFBO[0], GL_COLOR_ATTACHMENT0, br.windowWidth,
-                                br.windowHeight,
+            debugFramebufferRow("2. Bloom blur buffer A  (pingpongFBO[0] / pingpongTex[0])",
+                                br.pingpongFBO[0], GL_COLOR_ATTACHMENT0, br.bloomWidth(),
+                                br.bloomHeight(),
                                 /*readDepth=*/false, /*previewTexture=*/br.pingpongTex[0]);
 
-            debugFramebufferRow("4. Bloom blur buffer B  (pingpongFBO[1] / pingpongTex[1])",
-                                br.pingpongFBO[1], GL_COLOR_ATTACHMENT0, br.windowWidth,
-                                br.windowHeight,
+            debugFramebufferRow("3. Bloom blur buffer B  (pingpongFBO[1] / pingpongTex[1])",
+                                br.pingpongFBO[1], GL_COLOR_ATTACHMENT0, br.bloomWidth(),
+                                br.bloomHeight(),
                                 /*readDepth=*/false, /*previewTexture=*/br.pingpongTex[1]);
 
-            debugFramebufferRow("5. Final composited frame  (default framebuffer, after combine())",
+            debugFramebufferRow("4. Final composited frame  (default framebuffer, after combine())",
                                 0, GL_BACK, br.windowWidth, br.windowHeight, /*readDepth=*/false);
 
             ImGui::Spacing();
@@ -569,6 +576,8 @@ void DebugPanel::renderDebugPanel() {
                 Display.getRenderer().setCascadeCount(pendingCascadeCount);
                 pendingCascadeCount = ShadowState::shadowCascadeCount;
             }
+            ImGui::SliderFloat("Tree Shadow LOD Distance", &TerrainConfig::treeShadowLODDistance,
+                               0.0f, 256.0f);
             ImGui::EndTabItem();
         }
         ImGui::EndTabBar();

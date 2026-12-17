@@ -1,14 +1,19 @@
 #include "ShadowMapGenerator.hpp"
 
+#include <tracy/Tracy.hpp>
+#include <tracy/TracyOpenGL.hpp>
+
 #include "CameraConstants.hpp"
 #include "CameraController.hpp"
 #include "components/rendering/ViewState.hpp"
 #include "components/rendering/ChunkRenderable.hpp"
 #include "components/rendering/InstancedRenderable.hpp"
 #include "components/rendering/Renderable.hpp"
+#include "components/rendering/ShadowImposter.hpp"
 #include "core/Core.hpp"
 #include "core/PrecompiledHeader.hpp"
 #include "entt-main/src/entt/entt.hpp"
+#include "environment/TerrainConfig.hpp"
 #include "rendering/ChunkModel.hpp"
 #include "rendering/DisplayManager.hpp"
 #include "rendering/DisplayState.hpp"
@@ -37,6 +42,112 @@ std::vector<float> computeCascadeSplits(int shadowCascadeCount, float nearPlane,
     }
 
     return splits;
+}
+
+// One instanced model's shadow casters this frame.
+struct InstancedCaster {
+    InstancedModel* model = nullptr;
+    const ShadowImposter* imposter = nullptr;
+    // The quad buffer holds the full-detail trees' quads first, then the distant trees'.
+    GLuint firstDistantQuad = 0;
+};
+
+// Finds every instance whose shadow can land in the shadowed area, whether or not the camera sees
+// it, and uploads the full-detail and quad lists.
+std::vector<InstancedCaster> collectInstancedCasters() {
+    ZoneScoped;
+    std::vector<InstancedCaster> casters;
+
+    // The last cascade's box contains all the others.
+    const glm::mat4& coverage = ShadowMapGenerator::lightSpaceMatrices.back();
+    const float clipUnitsPerWorldUnit = 1.0f / ShadowState::shadowFarPlane;
+    const glm::vec3 cameraPosition = Registry.get<ViewState>(CameraController::activeCamera).position;
+    const float lodDistance = TerrainConfig::treeShadowLODDistance;
+
+    static std::vector<InstancedMeshVertex> nearby, distant;  // reused to avoid reallocating
+
+    for (auto [entity, renderable] : Registry.view<InstancedRenderable>().each()) {
+        if (renderable.layer == RenderLayer::Weather ||
+            renderable.layer == RenderLayer::TreeImposters)
+            continue;
+
+        InstancedModel* model = renderable.model;
+        const auto* imposter = Registry.try_get<ShadowImposter>(entity);
+        glm::vec3 center = imposter ? imposter->centerOffset : glm::vec3(0.0f);
+        float radius = imposter ? imposter->boundingRadius
+                                : glm::length(glm::max(glm::abs(model->getMinCoordinates()),
+                                                       glm::abs(model->getMaxCoordinates())));
+        // The quad's corners reach sqrt(2) * radius from its center.
+        float limit = 1.0f + 1.5f * radius * clipUnitsPerWorldUnit;
+
+        nearby.clear();
+        distant.clear();
+        for (const InstancedMeshVertex& instance : model->allInstances) {
+            glm::vec3 clip = glm::vec3(coverage * glm::vec4(instance.position + center, 1.0f));
+            if (std::abs(clip.x) > limit || std::abs(clip.y) > limit || std::abs(clip.z) > limit)
+                continue;
+
+            bool isNear = !imposter || glm::distance(cameraPosition, instance.position) < lodDistance;
+            (isNear ? nearby : distant).push_back(instance);
+        }
+
+        InstancedCaster caster{model, imposter, static_cast<GLuint>(nearby.size())};
+        model->updateVisibleInstances(nearby);
+        if (imposter) {
+            nearby.insert(nearby.end(), distant.begin(), distant.end());
+            imposter->quad->updateVisibleInstances(nearby);
+        }
+        casters.push_back(caster);
+    }
+    return casters;
+}
+
+void drawFullGeometry(const InstancedCaster& caster, const glm::mat4& lightSpaceMatrix) {
+    TracyGpuZone("shadow: full trees");
+    ShaderProgram* shader = Display.getInstancedShadowDepthShader();
+    shader->use();
+    shader->setMat4("lightSpaceMatrix", lightSpaceMatrix);
+
+    // Leaf cards stay solid: the leaf texture is only 20% opaque, so cutting it out at shadow map
+    // resolution leaves almost no canopy shadow, and the quads' atlas was baked from solid cards.
+    for (auto& mesh : caster.model->meshes) {
+        mesh.render(shader, 0, /*bindTextures=*/false);
+    }
+}
+
+void drawQuads(const InstancedCaster& caster, const glm::mat4& lightSpaceMatrix,
+               const glm::vec3& sunDirection, GLuint firstInstance) {
+    TracyGpuZone("shadow: tree quads");
+    const ShadowImposter& imposter = *caster.imposter;
+
+    // The atlas only looks up views with z >= 0. An outline seen from behind is the same outline
+    // mirrored, and placing it with the opposite view's own axes does that mirroring.
+    glm::vec3 viewDirection = sunDirection.z < 0.0f ? -sunDirection : sunDirection;
+    glm::vec2 oct = glm::vec2(viewDirection) / (std::abs(viewDirection.x) +
+                                                std::abs(viewDirection.y) + viewDirection.z);
+    float gridRes = static_cast<float>(imposter.gridRes);
+    glm::vec2 tile = glm::clamp(glm::floor((oct * 0.5f + 0.5f) * gridRes), 0.0f, gridRes - 1.0f);
+
+    // Rebuild the camera axes ImposterBaker::captureView used for that tile.
+    glm::vec2 tileCenter = (tile + 0.5f) / gridRes * 2.0f - 1.0f;
+    glm::vec3 bakedDirection = glm::normalize(glm::vec3(
+        tileCenter, 1.0f - std::abs(tileCenter.x) - std::abs(tileCenter.y)));
+    glm::vec3 bakedUp =
+        std::abs(bakedDirection.y) > 0.99f ? glm::vec3(0, 0, 1) : glm::vec3(0, 1, 0);
+    glm::vec3 right = glm::normalize(glm::cross(bakedUp, bakedDirection));
+
+    ShaderProgram* shader = Display.getImposterShadowDepthShader();
+    shader->use();
+    shader->setMat4("lightSpaceMatrix", lightSpaceMatrix);
+    shader->setVec3("centerOffset", imposter.centerOffset);
+    shader->setVec3("quadRight", right);
+    shader->setVec3("quadUp", glm::cross(bakedDirection, right));
+    shader->setVec2("atlasTile", tile);
+    shader->setFloat("gridRes", gridRes);
+
+    for (auto& mesh : imposter.quad->meshes) {
+        mesh.render(shader, 0, /*bindTextures=*/true, firstInstance);
+    }
 }
 
 }  // namespace
@@ -200,12 +311,15 @@ void computeLightSpaceMatrices() {
 
 void renderShadowPass() {
     computeLightSpaceMatrices();
+    std::vector<InstancedCaster> instancedCasters = collectInstancedCasters();
+    glm::vec3 sunDirection =
+        glm::normalize(Registry.get<SunState>(ModelRegistry.getEntity("sun")).position);
 
     ShaderProgram* shadowShader = Display.getShadowDepthShader();
 
     glViewport(0, 0, ShadowState::shadowMapSize, ShadowState::shadowMapSize);
     glBindFramebuffer(GL_FRAMEBUFFER, ShadowState::shadowMapFBO);
-    // The previous frame's skybox leaves depthMask=false, and both glClear and the depth-only
+    // The previous frame can leave depthMask=false, and both glClear and the depth-only
     // draws below silently no-op while the write mask is off -- without this the cascade
     // textures freeze at their frame-1 contents. combine() (last thing each frame) also leaves
     // GL_DEPTH_TEST disabled for its fullscreen quad, and depth writes only happen while depth
@@ -215,6 +329,8 @@ void renderShadowPass() {
     GLState::setDepthMask(true);
     GLState::setDepthTest(true);
     GLState::setCullFace(false);
+    // Hills between the sun and the shadow box still block light when the sun is low.
+    GLState::setDepthClamp(true);
     for (int i = 0; i < ShadowState::shadowCascadeCount; i++) {
         glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
                                   ShadowState::shadowTextureArray, 0, i);
@@ -230,7 +346,7 @@ void renderShadowPass() {
             auto& renderable = chunkView.get<ChunkRenderable>(entity);
             shadowShader->setMat4("model", glm::mat4(1.0f));
             renderable.model->render(shadowShader, 0, /*ignoreCulling=*/true,
-                                     /*bindTextures=*/false);
+                                     /*bindTextures=*/false, GL_TRIANGLES);
         }
 
         auto renderableView = Registry.view<Renderable>();
@@ -243,21 +359,17 @@ void renderShadowPass() {
             renderable.model->render(shadowShader, 0, /*bindTextures=*/false);
         }
 
-        ShaderProgram* instancedShadowShader = Display.getInstancedShadowDepthShader();
-        instancedShadowShader->use();
-        instancedShadowShader->setMat4("lightSpaceMatrix", lightSpaceMatrices[i]);
-
-        auto instancedView = Registry.view<InstancedRenderable>();
-        for (auto entity : instancedView) {
-            auto& renderable = instancedView.get<InstancedRenderable>(entity);
-            if (renderable.layer == RenderLayer::Weather) continue;
-
-            for (auto& mesh : renderable.model->meshes) {
-                mesh.render(instancedShadowShader, 0, /*bindTextures=*/false);
+        // Nearest cascade: full geometry up close, quads beyond. Other cascades: quads only.
+        for (const InstancedCaster& caster : instancedCasters) {
+            if (i == 0 || !caster.imposter) drawFullGeometry(caster, lightSpaceMatrices[i]);
+            if (caster.imposter) {
+                GLuint firstQuad = i == 0 ? caster.firstDistantQuad : 0;
+                drawQuads(caster, lightSpaceMatrices[i], sunDirection, firstQuad);
             }
         }
     }
 
+    GLState::setDepthClamp(false);
     GLState::setCullFace(true);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }

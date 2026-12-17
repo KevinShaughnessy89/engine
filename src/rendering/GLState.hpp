@@ -37,6 +37,8 @@ struct GLStateFlags {
                 // entirely. Clamp instead of clip so it still draws, pinned at max depth, without
                 // touching the global far plane tuning.
                 flags.depthClamp = true;
+                // Writes its alpha straight through: that's the sun mask Renderer::blur() reads.
+                flags.blend = false;
                 break;
             case RenderLayer::InstancedObjects:
                 flags.blend = true;

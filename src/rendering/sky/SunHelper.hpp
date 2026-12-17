@@ -1,19 +1,24 @@
 #pragma once
 
-#include <chrono>
+#include <cmath>
 #include <numbers>
 
 #include "components/rendering/SunState.hpp"
 #include "entt-main/src/entt/entt.hpp"
-
-using Clock = std::chrono::high_resolution_clock;
-using TimePoint = Clock::time_point;
 
 class SunHelper {
    public:
     static float radius;
     static float intensity;
     static float distance;
+
+    // 0 to 1 through the day: 0 is midnight, 0.5 is noon.
+    inline static float timeOfDay = 0.4f;
+    static constexpr float dayDuration = 200.0f;  // seconds for a full day/night cycle
+
+    static void advanceTime(float deltaTime) {
+        timeOfDay = std::fmod(timeOfDay + deltaTime / dayDuration, 1.0f);
+    }
 
     static void updateSunState(SunState& sunState) {
         updateSunPosition(sunState.position, sunState.elevation);
@@ -23,30 +28,10 @@ class SunHelper {
                            sunState.skyColorAverage, sunState.position);
         calculateAmbientStrength(sunState.ambientStrength, sunState.elevation);
         sunState.intensity = intensity;
-        sunState.time = calculateTimeOfDay();
-    }
-
-    static float calculateTimeOfDay() {
-        return 0.4f;
-        static TimePoint lastTime = Clock::now();
-        static double currentTime = 100.0;
-        static float dayDuration = 200.0f;
-
-        auto now = Clock::now();
-        std::chrono::duration<float, std::milli> delta = now - lastTime;
-        lastTime = now;
-
-        float deltaTimeMs = delta.count();           // milliseconds (float)
-        float deltaTimeSec = deltaTimeMs / 1000.0f;  // seconds (float)
-
-        currentTime += deltaTimeSec;
-
-        return fmod(currentTime / dayDuration, 1.0f);
+        sunState.time = timeOfDay;
     }
 
     static void calculateSunOrientation(float& elevation, glm::vec3& sunDirection) {
-        float timeOfDay = calculateTimeOfDay();
-
         float sunAngle = timeOfDay * 2.0f * 3.14159f - 3.14159f / 2.0f;
 
         float heightComponent = sin(sunAngle);
@@ -152,8 +137,6 @@ class SunHelper {
     }
 
     static void updateSunPosition(glm::vec3& sunPosition, float& elevation) {
-        float timeOfDay = calculateTimeOfDay();
-
         float theta = timeOfDay * 2.0f * std::numbers::pi_v<float> - 3.14159f / 2;
 
         float a = distance;         // horizontal range (east-west)

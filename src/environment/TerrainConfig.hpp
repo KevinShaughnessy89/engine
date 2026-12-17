@@ -6,6 +6,10 @@ struct TerrainConfig {
     // Mutable at runtime via the debug panel's Terrain tab (ChunkManager::regenerateTerrain()
     // rebuilds every GL/collision structure sized off this value when it changes).
     inline static int triangleCount = 32;
+    // LOD n keeps every lodNStride-th grid vertex. Chunk borders are snapped to the LOD2 lattice so
+    // neighbours at any LOD meet; triangleCount must be a multiple of lod2Stride for that to work.
+    inline static constexpr int lod1Stride = 2;
+    inline static constexpr int lod2Stride = 4;
     inline static constexpr bool useTriangleStrips = true;
     inline static constexpr int gridSize = 512;
     inline static constexpr int gridResolution = 2;
@@ -30,4 +34,7 @@ struct TerrainConfig {
     // World-space distance beyond which a tree switches from real geometry to its billboard
     // imposter.
     inline static float treeImposterDistanceLOD = 256.0f;
+    // World-space distance beyond which a tree's shadow is cast by a flat quad instead of its full
+    // geometry; editable live from the debug panel's Shadow tab.
+    inline static float treeShadowLODDistance = 100.0f;
 };

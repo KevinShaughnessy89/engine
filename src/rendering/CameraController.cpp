@@ -10,11 +10,8 @@
 
 entt::entity CameraController::activeCamera = entt::null;
 
-// Derives orientation/forward/right/up from yaw/pitch, then resolves this frame's render
-// position: FIXED trails CameraState.targetEntity's KinematicBody with an offset; FREE integrates
-// ViewState.deltaPos (written by MovementController) directly, with no collision.
-void CameraController::update(double deltaTime) {
-    auto& camState = Registry.get<CameraState>(activeCamera);
+// Derives orientation/forward/right/up from yaw/pitch; runs before the character moves.
+void CameraController::updateOrientation() {
     auto& view = Registry.get<ViewState>(activeCamera);
 
     glm::quat yawQuat = glm::angleAxis(view.yaw, CameraConstants::WORLD_UP_AXIS);
@@ -31,6 +28,12 @@ void CameraController::update(double deltaTime) {
     view.right = glm::normalize(glm::rotate(view.orientation, CameraConstants::WORLD_RIGHT_AXIS));
 
     view.up = glm::normalize(glm::cross(view.right, view.forward));
+}
+
+// FIXED trails the target's KinematicBody; FREE integrates ViewState.deltaPos with no collision.
+void CameraController::updatePosition() {
+    auto& camState = Registry.get<CameraState>(activeCamera);
+    auto& view = Registry.get<ViewState>(activeCamera);
 
     if (camState.cameraMode == CameraMode::FIXED && camState.targetEntity != entt::null) {
         auto& targetBody = Registry.get<KinematicBody>(camState.targetEntity);

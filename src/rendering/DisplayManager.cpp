@@ -59,6 +59,8 @@ void DisplayManager::loadShaders() {
         new ShaderProgram(Config::shadowDepthVertexPath, Config::shadowDepthFragmentPath);
     instancedShadowDepthShader = new ShaderProgram(Config::instancedShadowDepthVertexPath,
                                                    Config::shadowDepthFragmentPath);
+    imposterShadowDepthShader = new ShaderProgram(Config::imposterShadowDepthVertexPath,
+                                                  Config::imposterShadowDepthFragmentPath);
     instancedModelShader =
         new ShaderProgram(Config::instancedModelVertexPath, Config::instancedModelFragmentPath);
     imposterModelShader =

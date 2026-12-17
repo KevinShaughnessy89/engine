@@ -35,12 +35,13 @@ class Renderer {
 
     ImageBasedLighting imageBasedLighting;
 
+    // Sky then sun first: neither writes depth, so everything after draws over them.
     std::vector<RenderLayerConfig> renderOrder = {
+        {RenderLayer::Skybox, ShaderType::Sky},
         {RenderLayer::Sun, ShaderType::Sun},
         {RenderLayer::Terrain, ShaderType::Terrain},
         {RenderLayer::Objects, ShaderType::Model},
         {RenderLayer::Animated, ShaderType::AnimatedModel},
-        {RenderLayer::Skybox, ShaderType::Sky},
         {RenderLayer::TreeImposters, ShaderType::ImposterModel},
         {RenderLayer::Projectiles, ShaderType::Model},
         {RenderLayer::InstancedObjects, ShaderType::InstancedModel},
@@ -79,10 +80,14 @@ class Renderer {
     int windowHeight;
     GLuint rbo;
     GLuint quadVAO, quadVBO;
-    GLuint sceneFBO, brightFBO, sceneTex, brightTex;
+    GLuint sceneFBO, sceneTex;
     GLuint boneSSBO;
     GLuint pingpongFBO[2], pingpongTex[2];
-    bool horizontal = true;
+    // Bloom is blurred at a fraction of the window size; only the sun emits it and it's soft anyway.
+    static constexpr int bloomDownscale = 4;
+    static constexpr int bloomBlurRounds = 3;
+    int bloomWidth() const { return std::max(1, windowWidth / bloomDownscale); }
+    int bloomHeight() const { return std::max(1, windowHeight / bloomDownscale); }
 
     void setCascadeCount(int count) { ShadowMapGenerator::setCascadeCount(count); }
 

@@ -25,10 +25,21 @@ void CharacterController::update(float deltaTime) {
     int nextClipID = idleID;
 
     if (body.isGrounded && body.movementDirection != MovementDirection::NONE) {
-        bool forward = body.movementDirection == MovementDirection::FORWARD;
-        std::string clipName = body.movementState == MovementState::RUN
-                                   ? (forward ? "Run-Forwards" : "Run-Backwards")
-                                   : (forward ? "Walk-Forwards" : "Walk-Backwards");
+        std::string clipName;
+        switch (body.movementDirection) {
+            case MovementDirection::LEFT:
+                clipName = "Strafe-Left";
+                break;
+            case MovementDirection::RIGHT:
+                clipName = "Strafe-Right";
+                break;
+            case MovementDirection::BACKWARD:
+                clipName = body.movementState == MovementState::RUN ? "Run-Backwards" : "Walk-Backwards";
+                break;
+            default:
+                clipName = body.movementState == MovementState::RUN ? "Run-Forwards" : "Walk-Forwards";
+                break;
+        }
         nextClipID = animationState.nameToID[clipName];
         animationState.playbackSpeed = body.speed / baseWalkSpeed;
     } else {

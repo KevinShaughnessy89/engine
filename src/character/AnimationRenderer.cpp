@@ -2,8 +2,11 @@
 
 #include <algorithm>
 
-#include "IKFootCorrector.hpp"
+#include "character/IKFootCorrector.hpp"
+#include "character/PoseUtils.hpp"
 #include "components/physics/KinematicBody.hpp"
+#include "components/rendering/FootIKRig.hpp"
+#include "components/rendering/FootIKState.hpp"
 #include "components/rendering/AnimationState.hpp"
 #include "components/rendering/SkeletonComponent.hpp"
 #include "rendering/UniformUpdater.hpp"
@@ -160,8 +163,9 @@ glm::vec3 sampleRootTranslation(const AnimationState& animationState, int clipID
 
 // A wrapped clip has no meaningful key-to-key delta, so reuse the last one; a reseeding stream
 // (the frame a transition starts) emits nothing and just re-baselines.
+// Which axes become root motion vs. stay as cosmetic pose sway is per-clip (allowRootMotionX/Z).
 glm::vec3 advanceRootStream(glm::vec3 current, bool looped, bool reseed, glm::vec3& previous,
-                            glm::vec3& previousDelta) {
+                            glm::vec3& previousDelta, bool allowX, bool allowZ) {
     if (reseed) {
         previous = current;
         previousDelta = glm::vec3(0.0f);
@@ -169,32 +173,35 @@ glm::vec3 advanceRootStream(glm::vec3 current, bool looped, bool reseed, glm::ve
     }
 
     glm::vec3 delta = looped ? previousDelta
-                             : glm::vec3(current.x - previous.x, 0.0f, current.z - previous.z);
+                             : glm::vec3(allowX ? current.x - previous.x : 0.0f, 0.0f,
+                                         allowZ ? current.z - previous.z : 0.0f);
     previous = current;
     previousDelta = delta;
     return delta;
 }
 
-void computeSkinMatrices(SkeletonComponent& skeleton, const AnimationState& animationState,
+// Pipeline: sample localPose -> extract root motion -> FK -> foot IK -> skin matrices.
+void computeSkinMatrices(SkeletonComponent& skeleton, const FootIKRig* footIKRig,
+                         FootIKState* footIKState, const AnimationState& animationState,
                          bool activeLooped, bool fromLooped, std::span<glm::mat4> skinMatrices,
-                         const glm::mat4& modelMatrix, bool isGrounded, float horizontalSpeed) {
+                         const glm::mat4& modelMatrix, bool isGrounded, float horizontalSpeed,
+                         float deltaTime) {
     const int numBones = skeleton.bones.size();
 
-    std::vector<glm::mat4>& M_anim = skeleton.animatedTransforms;
+    std::vector<glm::mat4>& localPose = skeleton.localPose;
 
     for (int i = 0; i < numBones; i++) {
         const BoneInfo& bone = skeleton.bones[i];
 
         // expensive, in the future map to channel indices instead of searching by name each frame
-        M_anim[i] = sampleBlendedChannels(animationState, bone.name, bone.localBindTransform);
+        localPose[i] = sampleBlendedChannels(animationState, bone.name, bone.localBindTransform);
     }
 
-    // Root motion: fold the root bone's clip-space XZ translation into a world-space delta
-    // (consumed by KinematicController::updateBody) instead of letting it move the mesh in
-    // place, so the character's position, not just its skin, tracks the clip. Y is left
-    // untouched in the skin -- it's the rig's hip height/bob, not horizontal motion, and vertical
-    // position is already owned by gravity/grounding in KinematicController.
-    const int rootID = skeleton.parentBoneID;
+    // Root motion: move the character's body by whichever root-bone axes the active clip allows
+    // (AnimationClip::allowRootMotionX/Z), consumed by KinematicController::updateBody. Y (hip
+    // bob) and any disallowed axis stay in the pose, so they move the mesh but not the body the
+    // camera follows.
+    const int rootID = skeleton.rootBoneID;
     if (rootID != -1) {
         const std::string& rootName = skeleton.bones[rootID].name;
         const glm::mat4& rootBind = skeleton.bones[rootID].localBindTransform;
@@ -207,52 +214,44 @@ void computeSkinMatrices(SkeletonComponent& skeleton, const AnimationState& anim
             skeleton.previousFromRootDeltaPos = skeleton.previousRootDeltaPos;
         }
 
+        const AnimationClip& activeClip = animationState.clips[animationState.activeClipID];
         glm::vec3 activeTranslation = sampleRootTranslation(
             animationState, animationState.activeClipID, rootName, rootBind,
             animationState.currentTime);
-        glm::vec3 delta =
-            advanceRootStream(activeTranslation, activeLooped, transitionStarted,
-                              skeleton.previousRootTranslation, skeleton.previousRootDeltaPos);
+        glm::vec3 delta = advanceRootStream(
+            activeTranslation, activeLooped, transitionStarted, skeleton.previousRootTranslation,
+            skeleton.previousRootDeltaPos, activeClip.allowRootMotionX, activeClip.allowRootMotionZ);
 
         if (animationState.isBlending) {
+            const AnimationClip& fromClip = animationState.clips[animationState.fromClipID];
             glm::vec3 fromTranslation =
                 sampleRootTranslation(animationState, animationState.fromClipID, rootName, rootBind,
                                       animationState.fromTime);
-            glm::vec3 fromDelta = advanceRootStream(fromTranslation, fromLooped, false,
-                                                    skeleton.previousFromRootTranslation,
-                                                    skeleton.previousFromRootDeltaPos);
+            glm::vec3 fromDelta = advanceRootStream(
+                fromTranslation, fromLooped, false, skeleton.previousFromRootTranslation,
+                skeleton.previousFromRootDeltaPos, fromClip.allowRootMotionX,
+                fromClip.allowRootMotionZ);
             delta = glm::mix(fromDelta, delta, blendFactor(animationState));
         }
 
         skeleton.pendingRootMotion += delta;
         skeleton.previousRootClipID = animationState.activeClipID;
 
-        // Zero only the horizontal translation so it isn't baked into the skin a second time.
-        M_anim[rootID][3].x = 0.0f;
-        M_anim[rootID][3].z = 0.0f;
+        // Any axis consumed into body motion above is removed from the pose so it isn't applied twice.
+        if (activeClip.allowRootMotionX) localPose[rootID][3].x = 0.0f;
+        if (activeClip.allowRootMotionZ) localPose[rootID][3].z = 0.0f;
     }
 
-    // skinMatrices doubles as scratch space for the global animated transforms (G_anim)
-    // before being turned into the final skin matrices in the second pass below.
-    int leftFootIdx = -1, rightFootIdx = -1, leftKneeIdx = -1, rightKneeIdx = -1, leftHipIdx = -1,
-        rightHipIdx = -1;
-    for (int i = 0; i < numBones; i++) {
-        const BoneInfo& bone = skeleton.bones[i];
-        if (bone.name == "LeftFoot") leftFootIdx = i;
-        if (bone.name == "RightFoot") rightFootIdx = i;
-        if (bone.name == "LeftLeg") leftKneeIdx = i;
-        if (bone.name == "RightLeg") rightKneeIdx = i;
-        if (bone.name == "LeftUpLeg") leftHipIdx = i;
-        if (bone.name == "RightUpLeg") rightHipIdx = i;
-        skinMatrices[i] = bone.parentID == -1 ? M_anim[i] : skinMatrices[bone.parentID] * M_anim[i];
+    PoseUtils::forwardKinematics(skeleton);
+
+    if (footIKRig && footIKState) {
+        IKFootCorrector::IKFootCorrect(skeleton, *footIKRig, *footIKState, modelMatrix, isGrounded,
+                                       horizontalSpeed, deltaTime);
     }
 
-    IKFootCorrector::IKFootCorrect(skinMatrices, skeleton.bones, leftFootIdx, rightFootIdx,
-                                   leftKneeIdx, rightKneeIdx, leftHipIdx, rightHipIdx, modelMatrix,
-                                   isGrounded, horizontalSpeed);
-
+    // The offset (inverse bind) matrix takes a vertex into bone space; modelPose takes it back out.
     for (int i = 0; i < numBones; i++) {
-        skinMatrices[i] = skinMatrices[i] * skeleton.bones[i].offsetMatrix;
+        skinMatrices[i] = skeleton.modelPose[i] * skeleton.bones[i].offsetMatrix;
     }
 }
 
@@ -267,8 +266,21 @@ void startClipTransition(AnimationState& animationState, int nextClipID) {
     const int previousClipID = animationState.activeClipID;
     const float previousTime = animationState.currentTime;
 
+    std::cerr << "[AnimTransition] " << (isValidClip(clips, previousClipID) ? clips[previousClipID].name : "<none>")
+              << " (t=" << previousTime << "/" << (isValidClip(clips, previousClipID) ? clips[previousClipID].duration : 0.0f)
+              << ") -> " << clips[nextClipID].name << std::endl;
+
     animationState.activeClipID = nextClipID;
     animationState.blendDuration = animationState.blendDurationRequest;
+
+    // The outgoing clip keeps advancing at full speed through the whole blend window (see the
+    // comment in updateAnimationState), which is unnoticeable for a multi-second Walk/Run clip
+    // but on a short clip (e.g. Strafe) can play through a big chunk of its own cycle during the
+    // fade -- cap the blend so it never eats more than a quarter of either clip's duration.
+    if (isValidClip(clips, previousClipID)) {
+        float shorterDuration = std::min(clips[previousClipID].duration, clips[nextClipID].duration);
+        animationState.blendDuration = std::min(animationState.blendDuration, shorterDuration * 0.25f);
+    }
 
     // Nothing to crossfade from on the very first clip, so start it cold at its own frame zero.
     if (!isValidClip(clips, previousClipID) || animationState.blendDuration <= 0.0f) {
@@ -284,11 +296,15 @@ void startClipTransition(AnimationState& animationState, int nextClipID) {
     animationState.isBlending = true;
 
     // Enter the new clip at the same normalized phase, so a planted foot stays planted across a
-    // locomotion swap instead of crossfading into the opposite stride.
+    // locomotion swap instead of crossfading into the opposite stride. Idle has no stride to
+    // match against, so phase-remapping into/out of it just lands at an arbitrary point in the
+    // other clip's loop -- skip it and start that clip at its own frame zero instead.
+    bool touchesIdle = clips[previousClipID].name == "Idle" || clips[nextClipID].name == "Idle";
     const float previousDuration = clips[previousClipID].duration;
     animationState.currentTime =
-        previousDuration > 0.0f ? previousTime / previousDuration * clips[nextClipID].duration
-                                : 0.0f;
+        (!touchesIdle && previousDuration > 0.0f)
+            ? previousTime / previousDuration * clips[nextClipID].duration
+            : 0.0f;
 }
 
 void updateAnimationState(float deltaTime, GLuint ssbo) {
@@ -339,8 +355,10 @@ void updateAnimationState(float deltaTime, GLuint ssbo) {
             horizontalSpeed = glm::length(glm::vec2(body->velocity.x, body->velocity.z));
         }
 
-        computeSkinMatrices(skeleton, animationState, activeLooped, fromLooped, skinMatricesSpan,
-                            modelMatrix, isGrounded, horizontalSpeed);
+        computeSkinMatrices(skeleton, Registry.try_get<FootIKRig>(entity),
+                            Registry.try_get<FootIKState>(entity), animationState, activeLooped,
+                            fromLooped, skinMatricesSpan, modelMatrix, isGrounded, horizontalSpeed,
+                            deltaTime);
 
         // Advanced after sampling so the first blended frame lands at factor 0, matching the pose
         // the previous frame already rendered.

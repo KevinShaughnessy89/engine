@@ -3,7 +3,8 @@ out vec4 FragColor;
 in vec2 TexCoords;
 
 uniform sampler2D sceneTex;
-uniform sampler2D bloomBlur;
+uniform sampler2D bloomBlur;  // blurred sun mask
+uniform vec3 sunGlowColor;
 uniform float time;
 
 float exposure = 1.5;
@@ -28,10 +29,10 @@ void main() {
     // 1. Chromatic aberration - re-sample scene+bloom per channel at offset UVs
     vec3 hdrColor;
     hdrColor.r = texture(sceneTex, uv + vec2(aberrationAmount, 0.0)).r +
-                 texture(bloomBlur, uv + vec2(aberrationAmount, 0.0)).r;
-    hdrColor.g = texture(sceneTex, uv).g + texture(bloomBlur, uv).g;
+                 texture(bloomBlur, uv + vec2(aberrationAmount, 0.0)).r * sunGlowColor.r;
+    hdrColor.g = texture(sceneTex, uv).g + texture(bloomBlur, uv).r * sunGlowColor.g;
     hdrColor.b = texture(sceneTex, uv - vec2(aberrationAmount, 0.0)).b +
-                 texture(bloomBlur, uv - vec2(aberrationAmount, 0.0)).b;
+                 texture(bloomBlur, uv - vec2(aberrationAmount, 0.0)).r * sunGlowColor.b;
 
     // 2. Vignette - darken edges
     float vignette = 1.0 - dot(uv - 0.5, uv - 0.5) * vignetteStrength;

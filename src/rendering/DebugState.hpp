@@ -43,9 +43,8 @@ inline bool showAxisGizmo = false;
 // the Sky tab caches its baseline.
 inline bool sunManualOverride = false;
 
-// Terrain tab: gates ChunkGenerationPipeline::runPostProcessing()'s call to
-// TerrainAssetFactory::generateTreePlacements().
-inline bool shouldGenerateFoliage = false;
+// Sky tab: while true, time of day advances and the sun moves through a full day/night cycle.
+inline bool sunMoving = false;
 
 // Terrain > Noise tab: domain-warp params for getHeightAt() (strength is a world-space offset).
 inline float warpFrequency = 0.00001f;

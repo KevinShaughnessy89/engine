@@ -28,7 +28,7 @@ class DebugPanel {
     // Slider drives the exponent, not the count -- TerrainConfig::triangleCount gets 2^n, since the
     // LOD chain halves it twice (see ChunkModel) and only powers of two divide evenly.
     int pendingTriangleExponent = -1;
-    static constexpr int minTriangleExponent = 1;   // 2 triangles
+    static constexpr int minTriangleExponent = 2;   // 4 triangles: the smallest lod2Stride multiple
     static constexpr int maxTriangleExponent = 9;   // 512 triangles
     // Sky tab: snapshot of SunState taken the first time the tab is opened (before any edits),
     // restored verbatim by the Revert button. DebugState::sunManualOverride freezes the per-frame

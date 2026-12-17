@@ -127,8 +127,6 @@ void MovementController::applyMovement(const glm::vec3& freeVector, double delta
     }
 }
 
-// Only forward/backward select a clip direction for now -- the Maximo strafe clips play as a
-// few steps backwards rather than an actual strafe, so left/right don't drive animation yet.
 void MovementController::applyDirection(MovementDirection direction) {
     auto& camState = Registry.get<CameraState>(CameraController::activeCamera);
     if (camState.cameraMode != CameraMode::FREE) {
@@ -162,6 +160,7 @@ void MovementController::moveRight(double deltaTime) {
     glm::vec3 up = glm::normalize(glm::cross(right, forward));
     glm::vec3 freeVector = glm::cross(forward, up);
     applyMovement(freeVector, deltaTime);
+    applyDirection(MovementDirection::RIGHT);
 }
 
 void MovementController::toggleMovementState() {
@@ -179,4 +178,5 @@ void MovementController::moveLeft(double deltaTime) {
     glm::vec3 up = glm::normalize(glm::cross(right, forward));
     glm::vec3 freeVector = glm::cross(forward, up);
     applyMovement(-freeVector, deltaTime);
+    applyDirection(MovementDirection::LEFT);
 }

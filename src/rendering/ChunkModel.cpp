@@ -57,10 +57,10 @@ void ChunkModel::initialize(int collisionChunks, int renderOnlyChunks) {
         static_cast<float>(TerrainConfig::gridSize) / TerrainConfig::triangleCount);
 
     verticesPerChunk_lod0 = (TerrainConfig::triangleCount + 1) * (TerrainConfig::triangleCount + 1);
-    verticesPerChunk_lod1 =
-        ((TerrainConfig::triangleCount + 1) * (TerrainConfig::triangleCount + 1) / 2);
-    verticesPerChunk_lod2 =
-        ((TerrainConfig::triangleCount + 1) * (TerrainConfig::triangleCount + 1) / 4);
+    int lod1Side = TerrainConfig::triangleCount / TerrainConfig::lod1Stride + 1;
+    int lod2Side = TerrainConfig::triangleCount / TerrainConfig::lod2Stride + 1;
+    verticesPerChunk_lod1 = lod1Side * lod1Side;
+    verticesPerChunk_lod2 = lod2Side * lod2Side;
 
     // Only collision-window chunks carry LOD0/1 meshes; LOD2 covers the whole render window.
     regionCount_lod0 = collisionChunks;
@@ -192,9 +192,11 @@ std::vector<GLuint> ChunkModel::generateIndicesForLod(int indexCount) {
 void ChunkModel::buildSharedIndices() {
     std::vector<GLuint> indices_lod0 = generateIndicesForLod(TerrainConfig::triangleCount);
     sharedIndexCount_lod0 = indices_lod0.size();
-    std::vector<GLuint> indices_lod1 = generateIndicesForLod(TerrainConfig::triangleCount / 2);
+    std::vector<GLuint> indices_lod1 =
+        generateIndicesForLod(TerrainConfig::triangleCount / TerrainConfig::lod1Stride);
     sharedIndexCount_lod1 = indices_lod1.size();
-    std::vector<GLuint> indices_lod2 = generateIndicesForLod(TerrainConfig::triangleCount / 4);
+    std::vector<GLuint> indices_lod2 =
+        generateIndicesForLod(TerrainConfig::triangleCount / TerrainConfig::lod2Stride);
     sharedIndexCount_lod2 = indices_lod2.size();
 
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, sharedEBO_lod0);
@@ -278,7 +280,7 @@ int ChunkModel::findSlot(const glm::vec3& aabbMin, int lod) const {
 }
 
 void ChunkModel::render(ShaderProgram* shader, GLuint firstFreeTextureId, bool ignoreCulling,
-                        bool bindTextures) {
+                        bool bindTextures, GLenum primitive) {
     ZoneScoped;
     bool anyVisible = false;
     for (auto& s : slots) {
@@ -300,6 +302,7 @@ void ChunkModel::render(ShaderProgram* shader, GLuint firstFreeTextureId, bool i
 
     shader->setFloat("chunkWorldSize", static_cast<float>(TerrainConfig::gridSize));
     shader->setFloat("worldTexelSize", normalMapBuffer.texelSize);
+    shader->setFloat("lod2Stride", static_cast<float>(TerrainConfig::lod2Stride));
     shader->setFloat("normalMapBufferSize", static_cast<float>(normalMapBuffer.bufferSize));
     // Unconditional (not gated behind bindTextures) -- the gbuffer/SSAO pass calls render() with
     // bindTextures=false to skip chunkModel's other material samplers, but still needs this one.
@@ -329,7 +332,7 @@ void ChunkModel::render(ShaderProgram* shader, GLuint firstFreeTextureId, bool i
                 // lod2Fallback slots are a render-only chunk's sole mesh -- draw at any distance.
                 if (desiredLodForDistance(distance) != Lod && !s.lod2Fallback) continue;
 
-                glDrawElementsBaseVertex(GL_PATCHES, s.indexCount, GL_UNSIGNED_INT, nullptr,
+                glDrawElementsBaseVertex(primitive, s.indexCount, GL_UNSIGNED_INT, nullptr,
                                          s.baseVertex);
             }
         }
