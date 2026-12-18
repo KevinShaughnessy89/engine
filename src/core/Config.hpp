@@ -28,6 +28,7 @@ extern const std::string blurFragmentPath;
 extern const std::string bloomExtractFragmentPath;
 extern const std::string combineVertexPath;
 extern const std::string combineFragmentPath;
+extern const std::string volumetricFragmentPath;
 extern const std::string sunFragmentPath;
 extern const std::string sunVertexPath;
 extern const std::string computeShaderPath;

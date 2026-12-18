@@ -22,12 +22,12 @@ class InstancedMesh : public Mesh {
                   Texture* texture);
 
     void setupMesh();
-    // Uploads instancedBufferData to the GPU. Happens twice a frame: once with the shadow pass's
-    // own list, then with the camera-culled list the occlusion and main passes share.
+    // Uploads instancedBufferData; up to thrice a frame: sun shadow, spot shadow, then camera lists.
     void uploadInstanceData();
-    // Draws every uploaded instance from firstInstance onwards.
+    // Draws up to instanceCount uploaded instances, starting at firstInstance.
     void render(ShaderProgram* shader, int firstFreeTextureId = 0, bool bindTextures = true,
-                GLuint firstInstance = 0);
+                GLuint firstInstance = 0,
+                GLuint instanceCount = std::numeric_limits<GLuint>::max());
 
     GLuint instancedVBO = 0;
     GLuint instancedVAO = 0;

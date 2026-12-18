@@ -24,6 +24,7 @@ const std::string Config::blurFragmentPath = "src/rendering/shaders/blur.frag";
 const std::string Config::bloomExtractFragmentPath = "src/rendering/shaders/bloomExtract.frag";
 const std::string Config::combineVertexPath = "src/rendering/shaders/blur.vert";
 const std::string Config::combineFragmentPath = "src/rendering/shaders/combine.frag";
+const std::string Config::volumetricFragmentPath = "src/rendering/shaders/volumetric.frag";
 const std::string Config::sunVertexPath = "src/rendering/shaders/sun.vert";
 const std::string Config::sunFragmentPath = "src/rendering/shaders/sun.frag";
 const std::string Config::computeShaderPath = "src/rendering/shaders/compute.comp";

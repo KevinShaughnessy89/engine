@@ -9,14 +9,11 @@ uniform bool skyOnly;  // set while capturing the sky for lighting
 
 const float starScale = 150.0;    // higher gives smaller, more numerous stars
 const float starDensity = 0.015;  // share of cells holding a star
-const float cloudCover = 0.5;     // 0 is clear, 1 is overcast
-const float cloudSpeed = 0.01;
 
 // Earth's atmosphere, in meters.
 const float planetRadius = 6360e3;
 const float atmosphereRadius = 6420e3;
 const float viewerHeight = 200.0;
-const float cloudHeight = 3000.0;
 const float rayleighHeight = 8000.0;  // height over which air thins by a factor of e
 const float mieHeight = 1200.0;       // the same for haze, which stays low
 const vec3 rayleighScattering = vec3(5.8e-6, 13.5e-6, 33.1e-6);  // air scatters blue most
@@ -25,9 +22,17 @@ const float mieExtinction = mieScattering * 1.11;
 const vec3 ozoneAbsorption = vec3(0.65e-6, 1.881e-6, 0.085e-6);  // keeps twilight zenith blue
 const float mieG = 0.76;          // how strongly haze scatters forward, around the sun
 const float sunIntensity = 50.0;  // overall sky brightness; tune against the tonemapper
-const float cloudBrightness = 2.0;
 const int viewSteps = 16;
 const int lightSteps = 6;
+
+// Cloud layer, drawn flat but shaded to look rounded.
+const float cloudCover = 0.5;         // 0 is clear, 1 is overcast
+const float cloudSpeed = 0.01;
+const float cloudHeight = 3000.0;     // meters, for the sunlight that reaches the clouds
+const float cloudBrightness = 2.0;
+const float cloudBump = 1.5;          // how strongly billows face toward or away from the sun
+const float cloudShadowStep = 0.06;   // spacing of the self-shadow samples toward the sun
+const int cloudShadowSteps = 3;
 
 float hash(vec3 p) {
     p = fract(p * 0.1031);
@@ -46,10 +51,10 @@ float noise(vec2 p) {
     return mix(mix(a, b, s.x), mix(c, d, s.x), s.y);
 }
 
-float fbm(vec2 p) {
+float fbm(vec2 p, int octaves) {
     float sum = 0.0;
     float weight = 0.5;
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < octaves; i++) {
         sum += noise(p) * weight;
         p = mat2(1.6, 1.2, -1.2, 1.6) * p;  // rotate each octave to hide the grid
         weight *= 0.5;
@@ -69,11 +74,6 @@ vec3 stars(vec3 direction) {
     float twinkle = 0.8 + 0.2 * sin(time * 3.0 + hash(cell + 5.0) * 6.283);
     vec3 tint = mix(vec3(0.7, 0.8, 1.0), vec3(1.0, 0.9, 0.7), hash(cell + 6.0));
     return tint * point * brightness * twinkle;
-}
-
-float cloudDensity(vec2 uv) {
-    float edge = 1.0 - cloudCover;
-    return smoothstep(edge, edge + 0.15, fbm(uv));
 }
 
 float henyeyGreenstein(float cosAngle, float g) {
@@ -149,30 +149,48 @@ vec3 atmosphere(vec3 direction, vec3 sunDirection, out vec3 airLight) {
     return airLight + sunIntensity * mieSum * mieScattering * henyeyGreenstein(mu, mieG);
 }
 
-vec3 shadeCloud(float lit, float thickness, vec3 direction, vec3 sunDirection, vec3 airLight) {
-    float sunHeight = sunDirection.y;
-    float high = smoothstep(0.05, 0.35, sunHeight);
+// Shades the flat layer as if it had depth; rgb is the cloud color, a its opacity.
+vec4 shadeClouds(vec3 direction, vec3 sunDirection, vec3 airLight) {
+    float elevation = direction.y;
+    vec2 uv = direction.xz / (elevation + 0.15) * 1.5 + time * cloudSpeed * vec2(1.0, 0.4);
+    float edge = 1.0 - cloudCover;
+    float coverage = fbm(uv, 5);
+    float density = smoothstep(edge, edge + 0.15, coverage);
+    if (density <= 0.0) return vec4(0.0);
+    float thickness = smoothstep(edge, edge + 0.45, coverage);  // 0 at wispy edges, 1 in cores
+
+    // Treat coverage as a bumpy surface, so each billow has a side facing the sun.
+    const float e = 0.02;
+    vec2 gradient = vec2(fbm(uv + vec2(e, 0.0), 5), fbm(uv + vec2(0.0, e), 5)) - coverage;
+    vec3 normal = normalize(vec3(-gradient.x / e * cloudBump, 1.0, -gradient.y / e * cloudBump));
+    float facing = clamp((dot(normal, sunDirection) + 0.5) / 1.5, 0.0, 1.0);
+
+    // Cloud crossed on the way toward the sun shades this spot; a low sun crosses more.
+    vec2 sunStep = normalize(sunDirection.xz + vec2(1e-5)) * cloudShadowStep;
+    sunStep *= 1.0 + 2.0 * (1.0 - smoothstep(0.0, 0.3, sunDirection.y));
+    float depth = 0.0;
+    for (int i = 1; i <= cloudShadowSteps; i++) {
+        depth += max(fbm(uv + sunStep * float(i), 3) - edge, 0.0);
+    }
+    depth *= 6.0;
+    float sunReach = max(exp(-depth), 0.7 * exp(-0.25 * depth));  // long tail for bounced light
+
+    float mu = dot(direction, sunDirection);
     vec2 flatDirection = normalize(direction.xz + vec2(1e-5));
-    vec2 flatSun = normalize(sunDirection.xz + vec2(1e-5));
-    float sunSide = dot(flatDirection, flatSun) * 0.5 + 0.5;
+    float sunSide = dot(flatDirection, normalize(sunDirection.xz + vec2(1e-5))) * 0.5 + 0.5;
+    float powder = mix(1.0 - exp(-density * 4.0), 1.0, max(mu, 0.0));  // dark-edged billows
+    float light = sunReach * facing * powder * (0.6 + 0.4 * sunSide);
 
-    // Clouds sit above the ground's horizon, so they stay sunlit a little after sunset.
+    // Sunlight reddens and goes out with the sun; thick cores block the sky light from above.
     vec3 sunlight = sunlightAt(cloudHeight, sunDirection) * cloudBrightness;
-    vec3 shadeColor = airLight * 0.6 + sunlight * 0.1;  // lit by the sky around them in shadow
-    vec3 litColor = sunlight * (0.6 + 0.4 * sunSide) + shadeColor * 0.5;
-
-    // Underlit bases glow on their thin parts; by day the top-down self-shadowing takes over.
-    float light = mix(1.0 - 0.55 * thickness, lit, high);
-    float sunAmount = max(dot(direction, sunDirection), 0.0);
-    light *= 1.0 - 0.45 * thickness * pow(sunAmount, 6.0);  // dense cores go dark against the sun
-    vec3 color = mix(shadeColor, litColor, light);
+    vec3 color = airLight * 0.6 * mix(1.0, 0.6, thickness) + sunlight * (0.1 + 0.9 * light);
 
     // Light scatters forward through thin cloud, so edges near the sun shine.
-    float silver = henyeyGreenstein(dot(direction, sunDirection), 0.7) * (1.0 - thickness);
-    color += sunlight * silver * 1.25;
+    color += sunlight * henyeyGreenstein(mu, 0.7) * (1.0 - thickness) * 1.25;
 
-    float night = 1.0 - smoothstep(-0.2, -0.05, sunHeight);
-    return color + mix(vec3(0.015, 0.018, 0.03), vec3(0.05, 0.055, 0.08), light) * night;
+    float night = 1.0 - smoothstep(-0.2, -0.05, sunDirection.y);
+    color += mix(vec3(0.015, 0.018, 0.03), vec3(0.05, 0.055, 0.08), light) * night;
+    return vec4(color, density * smoothstep(0.02, 0.25, elevation));
 }
 
 void main() {
@@ -196,20 +214,8 @@ void main() {
     }
 
     if (!skyOnly && elevation > 0.0) {
-        // Project onto a flat layer so clouds shrink toward the horizon.
-        vec2 uv = direction.xz / (elevation + 0.15) * 1.5 + time * cloudSpeed * vec2(1.0, 0.4);
-        float coverage = fbm(uv);
-        float edge = 1.0 - cloudCover;
-        float density = smoothstep(edge, edge + 0.15, coverage);
-        float thickness = smoothstep(edge, edge + 0.45, coverage);  // 0 at wispy edges, 1 in cores
-
-        // Thinner cloud toward the sun means this spot is lit; thicker means shaded.
-        float towardSun = cloudDensity(uv + sunDirection.xz * 0.15);
-        float lit = clamp(0.6 + (density - towardSun), 0.0, 1.0);
-
-        vec3 cloudColor = shadeCloud(lit, thickness, direction, sunDirection, airLight);
-        float fade = smoothstep(0.02, 0.25, elevation);
-        skyColor = mix(skyColor, cloudColor, density * fade);
+        vec4 clouds = shadeClouds(direction, sunDirection, airLight);
+        skyColor = mix(skyColor, clouds.rgb, clouds.a);
     }
 
     FragColor = vec4(skyColor, 1.0);

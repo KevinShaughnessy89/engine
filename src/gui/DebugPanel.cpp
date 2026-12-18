@@ -704,6 +704,23 @@ void DebugPanel::renderDebugPanel() {
             }
             ImGui::SliderFloat("Tree Shadow LOD Distance", &TerrainConfig::treeShadowLODDistance,
                                0.0f, 256.0f);
+            ImGui::SliderFloat("Split Lambda", &ShadowState::cascadeSplitLambda, 0.0f, 1.0f);
+            ImGui::SliderFloat("Bias (texels)", &ShadowState::cascadeBiasTexels, 0.0f, 4.0f);
+            ImGui::SliderFloat("Normal Offset (texels)", &ShadowState::normalOffsetTexels, 0.0f,
+                               4.0f);
+            ImGui::SliderFloat("Cascade Blend", &ShadowState::cascadeBlendFraction, 0.0f, 0.5f);
+            ImGui::SliderFloat("Sun Step (degrees)", &ShadowState::sunDirectionStepDegrees, 0.0f,
+                               2.0f);
+
+            ImGui::SeparatorText("Volumetric Light");
+            ImGui::Checkbox("Enabled", &DebugState::volumetricsEnabled);
+            ImGui::SliderFloat("Density", &DebugState::volumetricDensity, 0.00001f, 0.002f, "%.5f",
+                               ImGuiSliderFlags_Logarithmic);
+            ImGui::SliderFloat("Anisotropy", &DebugState::volumetricAnisotropy, -0.9f, 0.95f);
+            ImGui::SliderFloat("Max Distance", &DebugState::volumetricMaxDistance, 10.0f, 2000.0f);
+            ImGui::SliderInt("Steps", &DebugState::volumetricSteps, 4, 64);
+            ImGui::SliderFloat("Spot Scattering", &DebugState::volumetricSpotScattering, 0.0f,
+                               10.0f);
             ImGui::EndTabItem();
         }
         ImGui::EndTabBar();

@@ -61,6 +61,7 @@ void DisplayManager::loadShaders() {
     particleShader = new ShaderProgram(Config::particleVertexPath, Config::particleFragmentPath);
     combineShader = new ShaderProgram(Config::combineVertexPath, Config::combineFragmentPath);
     blurShader = new ShaderProgram(Config::blurVertexPath, Config::blurFragmentPath);
+    volumetricShader = new ShaderProgram(Config::blurVertexPath, Config::volumetricFragmentPath);
     bloomExtractShader =
         new ShaderProgram(Config::blurVertexPath, Config::bloomExtractFragmentPath);
     sunShader = new ShaderProgram(Config::sunVertexPath, Config::sunFragmentPath);

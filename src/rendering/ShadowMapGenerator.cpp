@@ -37,7 +37,7 @@ std::vector<float> computeCascadeSplits(int shadowCascadeCount, float nearPlane,
     std::vector<float> splits(shadowCascadeCount + 1);
 
     splits[0] = nearPlane;
-    for (int i = 0; i <= shadowCascadeCount; i++) {
+    for (int i = 1; i <= shadowCascadeCount; i++) {
         float p = (float)i / shadowCascadeCount;
         float logSplit = nearPlane * std::pow(farPlane / nearPlane, p);
         float uniSplit = nearPlane + (farPlane - nearPlane) * p;
@@ -50,205 +50,274 @@ std::vector<float> computeCascadeSplits(int shadowCascadeCount, float nearPlane,
 // Trees shadow only the near cascades; the last one is left to the distant hills.
 int treeCascadeCount() { return std::max(1, ShadowState::shadowCascadeCount - 1); }
 
-// One instanced model's shadow casters this frame.
+bool castsInstancedShadow(RenderLayer layer) {
+    return layer != RenderLayer::Weather && layer != RenderLayer::TreeImposters;
+}
+
+// A model that can cast shadows, placed once a frame for every light that draws it.
+struct ModelCaster {
+    entt::entity entity;
+    Model* model;
+    glm::mat4 transform;
+    int skinSlot;
+    bool bounded;  // false when the model's bounds are unknown, so it's never culled
+    glm::vec3 center, halfExtent;  // local bounds
+
+    void draw(ShaderProgram* shader) const {
+        shader->setMat4("model", transform);
+        shader->setInt("skinSlot", skinSlot);
+        model->render(shader, 0, /*bindTextures=*/false);
+    }
+};
+
+std::vector<ModelCaster> collectModelCasters() {
+    std::vector<ModelCaster> casters;
+    for (auto [entity, renderable] : Registry.view<Renderable>().each()) {
+        if (renderable.layer == RenderLayer::Skybox || renderable.layer == RenderLayer::Sun)
+            continue;
+        glm::vec3 localMin = renderable.model->getMinCoordinates();
+        glm::vec3 localMax = renderable.model->getMaxCoordinates();
+        bool bounded = true;
+        for (int axis = 0; axis < 3; axis++) {
+            bounded = bounded && std::isfinite(localMin[axis]) && std::isfinite(localMax[axis]);
+        }
+        auto* animation = Registry.try_get<AnimationState>(entity);
+        casters.push_back({entity, renderable.model, UniformUpdater::calculateModelMatrix(entity),
+                           animation ? animation->skinSlot : -1, bounded,
+                           0.5f * (localMin + localMax), 0.5f * (localMax - localMin)});
+    }
+    return casters;
+}
+
+void drawTerrain(ShaderProgram* shader, const std::function<bool(const ChunkSlot&)>& keep) {
+    shader->setMat4("model", glm::mat4(1.0f));
+    shader->setInt("skinSlot", -1);
+    for (auto [entity, renderable] : Registry.view<ChunkRenderable>().each()) {
+        renderable.model->render(shader, 0, /*ignoreCulling=*/true, /*bindTextures=*/false,
+                                 GL_TRIANGLES, keep);
+    }
+}
+
+// Whether a box (center, half extents, in toClip's input space) can shadow the cascade.
+bool boxReachesCascade(const glm::mat4& toClip, const glm::vec3& center,
+                       const glm::vec3& halfExtent) {
+    glm::vec3 clip(toClip * glm::vec4(center, 1.0f));
+    glm::vec3 reach(0.0f);
+    for (int axis = 0; axis < 3; axis++) {
+        reach += glm::abs(glm::vec3(toClip[axis])) * halfExtent[axis];
+    }
+    // No near limit: depth clamping keeps casters far toward the sun.
+    return std::abs(clip.x) <= 1.0f + reach.x && std::abs(clip.y) <= 1.0f + reach.y &&
+           clip.z - reach.z <= 1.0f;
+}
+
+// A cascade's world-to-clip matrix, with its clip units per world unit along each light axis.
+struct CascadeBox {
+    glm::mat4 toClip;
+    glm::vec3 clipScale;
+
+    explicit CascadeBox(const glm::mat4& matrix) : toClip(matrix) {
+        glm::mat3 rows = glm::transpose(glm::mat3(matrix));
+        clipScale = glm::vec3(glm::length(rows[0]), glm::length(rows[1]), glm::length(rows[2]));
+    }
+
+    bool reaches(const InstanceSphere& sphere) const {
+        glm::vec3 clip(toClip * glm::vec4(sphere.center, 1.0f));
+        glm::vec3 limit = 1.0f + sphere.radius * clipScale;
+        return std::abs(clip.x) <= limit.x && std::abs(clip.y) <= limit.y && clip.z <= limit.z;
+    }
+};
+
+// One instanced model's shadow casters this frame; each cascade draws a prefix of each list.
 struct InstancedCaster {
     InstancedModel* model = nullptr;
     const ShadowImposter* imposter = nullptr;
-    // The quad buffer holds the full-detail trees' quads first, then the distant trees'.
-    GLuint firstDistantQuad = 0;
+    GLuint fullCount[CascadeData::maxCascades] = {};  // full-detail instances each cascade draws
+    GLuint quadCount[CascadeData::maxCascades] = {};  // quads each cascade draws
 };
 
-// Finds every instance whose shadow can land in the shadowed area, whether or not the camera sees
-// it, and uploads the full-detail and quad lists.
+// Uploads instances whose shadows can land in a tree cascade, ordered by first cascade reached.
 std::vector<InstancedCaster> collectInstancedCasters() {
     ZoneScoped;
     std::vector<InstancedCaster> casters;
 
-    // The outermost tree cascade's box contains the nearer ones.
-    const glm::mat4& coverage = ShadowMapGenerator::lightSpaceMatrices[treeCascadeCount() - 1];
-    // Clip units per world unit along each light axis.
-    glm::mat3 rows = glm::transpose(glm::mat3(coverage));
-    const glm::vec3 clipScale(glm::length(rows[0]), glm::length(rows[1]), glm::length(rows[2]));
+    const int cascadeCount = treeCascadeCount();
+    std::vector<CascadeBox> boxes;
+    for (int i = 0; i < cascadeCount; i++) {
+        boxes.emplace_back(ShadowMapGenerator::lightSpaceMatrices[i]);
+    }
     const glm::vec3 cameraPosition = Registry.get<ViewState>(CameraController::activeCamera).position;
     const float lodDistance = TerrainConfig::treeShadowLODDistance;
 
-    // The box's X/Z footprint, stretched a box depth sunward for casters past its near side.
+    // The boxes' X/Z footprint, stretched a box depth sunward for casters past their near side.
     GroundRect footprint{glm::vec2(std::numeric_limits<float>::max()),
                          glm::vec2(std::numeric_limits<float>::lowest())};
-    const glm::mat4 toWorld = glm::inverse(coverage);
-    for (float x : {-1.0f, 1.0f}) {
-        for (float y : {-1.0f, 1.0f}) {
-            for (float z : {-3.0f, 1.0f}) {
-                glm::vec4 corner = toWorld * glm::vec4(x, y, z, 1.0f);
-                glm::vec2 groundCorner = glm::vec2(corner.x, corner.z) / corner.w;
-                footprint.min = glm::min(footprint.min, groundCorner);
-                footprint.max = glm::max(footprint.max, groundCorner);
+    for (const CascadeBox& box : boxes) {
+        const glm::mat4 toWorld = glm::inverse(box.toClip);
+        for (float x : {-1.0f, 1.0f}) {
+            for (float y : {-1.0f, 1.0f}) {
+                for (float z : {-3.0f, 1.0f}) {
+                    glm::vec4 corner = toWorld * glm::vec4(x, y, z, 1.0f);
+                    glm::vec2 groundCorner = glm::vec2(corner.x, corner.z) / corner.w;
+                    footprint.min = glm::min(footprint.min, groundCorner);
+                    footprint.max = glm::max(footprint.max, groundCorner);
+                }
             }
         }
     }
 
-    static std::vector<InstancedMeshVertex> nearby, distant;  // reused to avoid reallocating
+    // Indexed by the first cascade an instance reaches; reused to avoid reallocating.
+    static std::vector<InstancedMeshVertex> nearby[CascadeData::maxCascades];
+    static std::vector<InstancedMeshVertex> distant[CascadeData::maxCascades];
+    static std::vector<InstancedMeshVertex> fullList, quadList;
 
     for (auto [entity, renderable] : Registry.view<InstancedRenderable>().each()) {
-        if (renderable.layer == RenderLayer::Weather ||
-            renderable.layer == RenderLayer::TreeImposters)
-            continue;
+        if (!castsInstancedShadow(renderable.layer)) continue;
 
         InstancedModel* model = renderable.model;
         const auto* imposter = Registry.try_get<ShadowImposter>(entity);
 
-        nearby.clear();
-        distant.clear();
+        for (int i = 0; i < cascadeCount; i++) {
+            nearby[i].clear();
+            distant[i].clear();
+        }
         restrictInstances(entity, *model, footprint,
                           [&](const InstancedMeshVertex& instance, const InstanceSphere& sphere) {
-                              glm::vec3 clip = glm::vec3(coverage * glm::vec4(sphere.center, 1.0f));
-                              glm::vec3 limit = 1.0f + sphere.radius * clipScale;
-                              // No near limit: depth clamping keeps casters far toward the sun.
-                              if (std::abs(clip.x) > limit.x || std::abs(clip.y) > limit.y ||
-                                  clip.z > limit.z)
-                                  return;
+                              int first = 0;
+                              while (first < cascadeCount && !boxes[first].reaches(sphere)) first++;
+                              if (first == cascadeCount) return;
                               bool isNear =
                                   !imposter ||
                                   glm::distance(cameraPosition, instance.position) < lodDistance;
-                              (isNear ? nearby : distant).push_back(instance);
+                              (isNear ? nearby : distant)[first].push_back(instance);
                           });
 
-        InstancedCaster caster{model, imposter, static_cast<GLuint>(nearby.size())};
-        model->updateVisibleInstances(nearby);
+        // Cascade boxes nest, so cascade i draws every instance first reached at i or nearer.
+        InstancedCaster caster{model, imposter};
+        fullList.clear();
+        for (int i = 0; i < cascadeCount; i++) {
+            fullList.insert(fullList.end(), nearby[i].begin(), nearby[i].end());
+            caster.fullCount[i] = static_cast<GLuint>(fullList.size());
+        }
+        model->updateVisibleInstances(fullList);
+
         if (imposter) {
-            nearby.insert(nearby.end(), distant.begin(), distant.end());
-            imposter->quad->updateVisibleInstances(nearby);
+            // Cascade 0 draws only distant trees as quads, so its own lead the list.
+            quadList.assign(distant[0].begin(), distant[0].end());
+            caster.quadCount[0] = static_cast<GLuint>(quadList.size());
+            quadList.insert(quadList.end(), nearby[0].begin(), nearby[0].end());
+            for (int i = 1; i < cascadeCount; i++) {
+                quadList.insert(quadList.end(), nearby[i].begin(), nearby[i].end());
+                quadList.insert(quadList.end(), distant[i].begin(), distant[i].end());
+                caster.quadCount[i] = static_cast<GLuint>(quadList.size());
+            }
+            imposter->quad->updateVisibleInstances(quadList);
         }
         casters.push_back(caster);
     }
     return casters;
 }
 
-void drawFullGeometry(const InstancedCaster& caster, const glm::mat4& lightSpaceMatrix) {
+void drawFullGeometry(InstancedModel& model, const glm::mat4& lightSpaceMatrix, GLuint count) {
+    if (count == 0) return;
     TracyGpuZone("shadow: full trees");
     ShaderProgram* shader = Display.getInstancedShadowDepthShader();
     shader->use();
     shader->setMat4("lightSpaceMatrix", lightSpaceMatrix);
 
-    // Leaves with a separate alpha map stay solid: that leaf texture is only 20% opaque, so cutting
-    // it out at shadow map resolution leaves almost no canopy shadow, and the quads' atlas was
-    // baked from solid cards.
-    for (auto& mesh : caster.model->meshes) {
+    // Alpha-mapped leaves stay solid: cut out at shadow resolution they'd leave almost no canopy.
+    for (auto& mesh : model.meshes) {
         shader->setBool("isAlphaCutout", mesh.isAlphaCutout);
         if (mesh.isAlphaCutout) {
             for (Texture* texture : mesh.textures) {
                 if (texture->uniform == "textureDiffuse") texture->bindTexture(shader, 0);
             }
         }
-        mesh.render(shader, 0, /*bindTextures=*/false);
+        mesh.render(shader, 0, /*bindTextures=*/false, 0, count);
     }
 }
 
 void drawQuads(const InstancedCaster& caster, const glm::mat4& lightSpaceMatrix,
-               const glm::vec3& sunDirection, GLuint firstInstance) {
+               const glm::vec3& sunDirection, GLuint count) {
+    if (count == 0) return;
     TracyGpuZone("shadow: tree quads");
     const ShadowImposter& imposter = *caster.imposter;
 
-    // The atlas only looks up views with z >= 0. An outline seen from behind is the same outline
-    // mirrored, and placing it with the opposite view's own axes does that mirroring.
-    glm::vec3 viewDirection = sunDirection.z < 0.0f ? -sunDirection : sunDirection;
-    glm::vec2 oct = glm::vec2(viewDirection) / (std::abs(viewDirection.x) +
-                                                std::abs(viewDirection.y) + viewDirection.z);
-    float gridRes = static_cast<float>(imposter.gridRes);
-    glm::vec2 tile = glm::clamp(glm::floor((oct * 0.5f + 0.5f) * gridRes), 0.0f, gridRes - 1.0f);
-
-    // Rebuild the camera axes ImposterBaker::captureView used for that tile.
-    glm::vec2 tileCenter = (tile + 0.5f) / gridRes * 2.0f - 1.0f;
-    glm::vec3 bakedDirection = glm::normalize(glm::vec3(
-        tileCenter, 1.0f - std::abs(tileCenter.x) - std::abs(tileCenter.y)));
-    glm::vec3 bakedUp =
-        std::abs(bakedDirection.y) > 0.99f ? glm::vec3(0, 0, 1) : glm::vec3(0, 1, 0);
-    glm::vec3 right = glm::normalize(glm::cross(bakedUp, bakedDirection));
-
+    // The shader picks each tree's baked view from the sun direction in that tree's own frame.
     ShaderProgram* shader = Display.getImposterShadowDepthShader();
     shader->use();
     shader->setMat4("lightSpaceMatrix", lightSpaceMatrix);
     shader->setVec3("centerOffset", imposter.centerOffset);
-    shader->setVec3("quadRight", right);
-    shader->setVec3("quadUp", glm::cross(bakedDirection, right));
-    shader->setVec2("atlasTile", tile);
-    shader->setFloat("gridRes", gridRes);
+    shader->setVec3("sunDirection", sunDirection);
+    shader->setFloat("gridRes", static_cast<float>(imposter.gridRes));
 
     for (auto& mesh : imposter.quad->meshes) {
-        mesh.render(shader, 0, /*bindTextures=*/true, firstInstance);
+        mesh.render(shader, 0, /*bindTextures=*/true, 0, count);
     }
 }
 
-// Whether a model's bounding sphere reaches the light's range; unknown bounds always do.
-bool withinReach(const glm::mat4& transform, Model& model,
-                 const ShadowMapGenerator::SpotShadowCaster& caster) {
-    glm::vec3 localMin = model.getMinCoordinates();
-    glm::vec3 localMax = model.getMaxCoordinates();
-    for (int i = 0; i < 3; i++) {
-        if (!std::isfinite(localMin[i]) || !std::isfinite(localMax[i])) return true;
+// A spot light's shadow cone, out to its shadow range: only what's inside it can block the light.
+struct SpotCone {
+    glm::vec3 position;
+    glm::vec3 direction;  // unit
+    float range;
+    float sinHalfAngle;
+    float cosHalfAngle;
+
+    bool reaches(const glm::vec3& center, float radius) const {
+        glm::vec3 offset = center - position;
+        float distanceSq = glm::dot(offset, offset);
+        float reach = range + radius;
+        if (distanceSq > reach * reach) return false;
+        float along = glm::dot(offset, direction);
+        float across = std::sqrt(std::max(distanceSq - along * along, 0.0f));
+        // Distance past the cone's side; behind the apex it underestimates, so never culls wrongly.
+        return cosHalfAngle * across - sinHalfAngle * along <= radius;
     }
+};
 
-    glm::vec3 center = glm::vec3(transform * glm::vec4(0.5f * (localMin + localMax), 1.0f));
-    glm::mat3 axes(transform);
-    float scale = std::max({glm::length(axes[0]), glm::length(axes[1]), glm::length(axes[2])});
-    float reach = caster.range + 0.5f * glm::length(localMax - localMin) * scale;
-    glm::vec3 offset = center - caster.position;
-    return glm::dot(offset, offset) <= reach * reach;
-}
-
-// Everything within a spot light's range that can block it, drawn into the bound depth map.
-void drawSpotCasters(const ShadowMapGenerator::SpotShadowCaster& caster,
-                     const glm::mat4& lightSpaceMatrix) {
+// Everything in a spot light's cone that can block it, drawn into the bound depth map.
+void drawSpotCasters(const ShadowMapGenerator::SpotShadowCaster& caster, const SpotCone& cone,
+                     const std::vector<ModelCaster>& models, const glm::mat4& lightSpaceMatrix) {
     ShaderProgram* shader = Display.getShadowDepthShader();
     shader->use();
     shader->setMat4("lightSpaceMatrix", lightSpaceMatrix);
 
-    const glm::vec4 rangeSphere(caster.position, caster.range);
-    for (auto entity : Registry.view<ChunkRenderable>()) {
-        auto& renderable = Registry.get<ChunkRenderable>(entity);
-        shader->setMat4("model", glm::mat4(1.0f));
-        shader->setInt("skinSlot", -1);
-        renderable.model->render(shader, 0, /*ignoreCulling=*/true, /*bindTextures=*/false,
-                                 GL_TRIANGLES, rangeSphere);
-    }
+    drawTerrain(shader, [&](const ChunkSlot& slot) {
+        return cone.reaches(0.5f * (slot.aabbMin + slot.aabbMax),
+                            0.5f * glm::length(slot.aabbMax - slot.aabbMin));
+    });
 
-    for (auto entity : Registry.view<Renderable>()) {
-        auto& renderable = Registry.get<Renderable>(entity);
-        if (entity == caster.ignored) continue;
-        if (renderable.layer == RenderLayer::Skybox || renderable.layer == RenderLayer::Sun) continue;
-
-        glm::mat4 model = UniformUpdater::calculateModelMatrix(entity);
-        if (!withinReach(model, *renderable.model, caster)) continue;
-
-        shader->setMat4("model", model);
-        auto* animation = Registry.try_get<AnimationState>(entity);
-        shader->setInt("skinSlot", animation ? animation->skinSlot : -1);
-        renderable.model->render(shader, 0, /*bindTextures=*/false);
+    for (const ModelCaster& model : models) {
+        if (model.entity == caster.ignored) continue;
+        if (model.bounded) {
+            glm::mat3 axes(model.transform);
+            float scale =
+                std::max({glm::length(axes[0]), glm::length(axes[1]), glm::length(axes[2])});
+            glm::vec3 center(model.transform * glm::vec4(model.center, 1.0f));
+            if (!cone.reaches(center, glm::length(model.halfExtent) * scale)) continue;
+        }
+        model.draw(shader);
     }
 
     // Full geometry only: the sun's distant-tree quads are baked for the sun's direction.
     glm::vec2 lamp(caster.position.x, caster.position.z);
     GroundRect reach{lamp - caster.range, lamp + caster.range};
-    static std::vector<InstancedMeshVertex> inRange;  // reused to avoid reallocating
+    static std::vector<InstancedMeshVertex> instances;  // reused to avoid reallocating
     for (auto [entity, renderable] : Registry.view<InstancedRenderable>().each()) {
-        if (renderable.layer == RenderLayer::Weather ||
-            renderable.layer == RenderLayer::TreeImposters)
-            continue;
+        if (!castsInstancedShadow(renderable.layer)) continue;
 
-        inRange.clear();
+        instances.clear();
         restrictInstances(entity, *renderable.model, reach,
                           [&](const InstancedMeshVertex& instance, const InstanceSphere& sphere) {
-                              float limit = caster.range + sphere.radius;
-                              glm::vec3 offset = sphere.center - caster.position;
-                              if (glm::dot(offset, offset) <= limit * limit)
-                                  inRange.push_back(instance);
+                              if (cone.reaches(sphere.center, sphere.radius))
+                                  instances.push_back(instance);
                           });
-        if (inRange.empty()) continue;
+        if (instances.empty()) continue;
 
-        renderable.model->updateVisibleInstances(inRange);
-        drawFullGeometry(
-            InstancedCaster{renderable.model, Registry.try_get<ShadowImposter>(entity), 0},
-            lightSpaceMatrix);
+        renderable.model->updateVisibleInstances(instances);
+        drawFullGeometry(*renderable.model, lightSpaceMatrix,
+                         static_cast<GLuint>(instances.size()));
     }
 }
 
@@ -270,22 +339,18 @@ void initializeShadowMap() {
                  ShadowState::shadowMapSize, ShadowState::shadowCascadeCount, 0, GL_DEPTH_COMPONENT,
                  GL_FLOAT, nullptr);
 
-    // NEAREST + manual PCF below (rather than GL_LINEAR) -- the shadow shader already averages a
-    // 3x3 neighborhood of raw depth compares itself, so linear-filtering the depth values first
-    // would double up the blending.
+    // NEAREST, since the shader does its own 3x3 PCF over raw depth compares.
     glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
     glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
-    // Outside the shadow map's covered area reads as max depth, i.e. "not in shadow", rather
-    // than wrapping/repeating whatever happens to be at the opposite edge.
+    // Outside the covered area reads as max depth, i.e. not in shadow.
     float borderColor[] = {1.0f, 1.0f, 1.0f, 1.0f};
     glTexParameterfv(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_BORDER_COLOR, borderColor);
 
     glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
 
-    // Sanity-check completeness against cascade layer 0 -- renderShadowPass() re-targets this
-    // same attachment to each cascade's layer via glFramebufferTextureLayer every frame.
+    // Checked against layer 0; renderShadowPass() retargets the attachment per cascade.
     glBindFramebuffer(GL_FRAMEBUFFER, ShadowState::shadowMapFBO);
     glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, ShadowState::shadowTextureArray,
                               0, 0);
@@ -301,10 +366,12 @@ void initializeShadowMap() {
 
     glGenBuffers(1, &ShadowState::cascadeUBO);
     glBindBuffer(GL_UNIFORM_BUFFER, ShadowState::cascadeUBO);
-    glBufferData(GL_UNIFORM_BUFFER, sizeof(ShadowState::cascadeData), nullptr, GL_DYNAMIC_DRAW);
+    // Starts from the current cascades, since it's only refilled when the shadow pass runs.
+    glBufferData(GL_UNIFORM_BUFFER, sizeof(ShadowState::cascadeData), &ShadowState::cascadeData,
+                 GL_DYNAMIC_DRAW);
     glBindBuffer(GL_UNIFORM_BUFFER, 0);
 
-    // bind this buffer to binding point 0 (arbitrary, but must match shader)
+    // Binding point 0 must match the CascadeData block in shadows.glsl.
     glBindBufferBase(GL_UNIFORM_BUFFER, 0, ShadowState::cascadeUBO);
 }
 
@@ -322,118 +389,105 @@ void setCascadeCount(int count) {
 }
 
 void computeLightSpaceMatrices() {
-    // Recomputed from scratch every frame -- without clearing first these grow unbounded and
-    // renderShadowPass()/the UBO copy (which only ever read index [0, shadowCascadeCount)) would
-    // keep reading back frame 1's stale matrices forever.
-    lightSpaceMatrices.clear();
-    lightProjections.clear();
+    lightSpaceMatrices.clear();  // rebuilt every frame
+    CascadeData& data = ShadowState::cascadeData;
+    auto packed = [](glm::vec4* values, int i) -> float& { return values[i / 4][i % 4]; };
+    const int count = ShadowState::shadowCascadeCount;
 
-    ViewState& view = Registry.get<ViewState>(CameraController::activeCamera);
+    const ViewState& view = Registry.get<ViewState>(CameraController::activeCamera);
+    const SunState& sunState = Registry.get<SunState>(ModelRegistry.getEntity("sun"));
+    // Turning the light shifts every texel against the world, so it follows the sun in steps.
+    const glm::vec3 sunDirection = glm::normalize(sunState.position);
+    if (glm::dot(sunDirection, ShadowState::shadowSunDirection) <
+        std::cos(glm::radians(ShadowState::sunDirectionStepDegrees))) {
+        ShadowState::shadowSunDirection = sunDirection;
+    }
+    const glm::vec3 lightDir = ShadowState::shadowSunDirection;
+    // Fixed light axes, so cascade centers snap to a texel grid that doesn't move with them.
+    const glm::mat4 lightAxes =
+        glm::lookAt(lightDir, glm::vec3(0.0f), CameraConstants::WORLD_UP_AXIS);
+    const glm::mat4 fromLightAxes = glm::inverse(lightAxes);
+
     // The last cascade is set aside for distant hills, so it doesn't coarsen the near ones.
-    int nearCount = std::max(1, ShadowState::shadowCascadeCount - 1);
-    auto splits =
-        computeCascadeSplits(nearCount, DisplayState::nearPlane, ShadowState::shadowFarPlane, 0.3f);
-    if (ShadowState::shadowCascadeCount > nearCount) splits.push_back(ShadowState::distantShadowEnd);
+    int nearCount = std::max(1, count - 1);
+    auto splits = computeCascadeSplits(nearCount, DisplayState::nearPlane,
+                                       ShadowState::shadowFarPlane, ShadowState::cascadeSplitLambda);
+    if (count > nearCount) splits.push_back(ShadowState::distantShadowEnd);
 
-    for (int i = 0; i < ShadowState::shadowCascadeCount; i++) {
+    const float tanHalfFov = std::tan(glm::radians(DisplayState::perspectiveFOV) * 0.5f);
+    // Squared distance from the view axis to a frustum corner, per unit of depth.
+    const float cornerSlope =
+        tanHalfFov * tanHalfFov * (1.0f + DisplayState::aspect * DisplayState::aspect);
+    const float margin = 10.0f;  // room along the light past each cascade's bounding sphere
+
+    for (int i = 0; i < count; i++) {
         // Bound this slice of the view with a sphere, whose size doesn't change as the camera turns.
         float sliceNear = splits[i];
         float sliceFar = splits[i + 1];
-        float tanHalfFov = std::tan(glm::radians(DisplayState::perspectiveFOV) * 0.5f);
-        // Squared distance from the view axis to a frustum corner, per unit of depth.
-        float cornerSlope =
-            tanHalfFov * tanHalfFov * (1.0f + DisplayState::aspect * DisplayState::aspect);
         float centerDepth =
             std::min(sliceFar, 0.5f * (sliceNear + sliceFar) * (1.0f + cornerSlope));
         float radius = std::sqrt((sliceFar - centerDepth) * (sliceFar - centerDepth) +
                                  sliceFar * sliceFar * cornerSlope);
+        float texel = 2.0f * radius / ShadowState::shadowMapSize;
 
-        float shadowOrthoHalfExtent = radius;
-
-        float worldUnitsPerTexel = (2 * shadowOrthoHalfExtent) / ShadowState::shadowMapSize;
-
-        SunState& sunState = Registry.get<SunState>(ModelRegistry.getEntity("sun"));
-        glm::vec3 lightDir = glm::normalize(sunState.position);
-
+        // Snapping the center to whole texels across the light stops edges shimmering as you walk.
         glm::vec3 sceneCenter = view.position + glm::normalize(view.forward) * centerDepth;
+        glm::vec4 center = lightAxes * glm::vec4(sceneCenter, 1.0f);
+        center.x = std::floor(center.x / texel) * texel;
+        center.y = std::floor(center.y / texel) * texel;
+        glm::vec3 snapped(fromLightAxes * center);
 
-        float lightDistance = radius + 10.0f;
+        // Every corner is within radius of the center, so depth runs margin to 2 * radius + margin.
+        float lightDistance = radius + margin;
+        float depthSpan = 2.0f * radius + margin;
+        glm::mat4 lightView = glm::lookAt(snapped + lightDir * lightDistance, snapped,
+                                          CameraConstants::WORLD_UP_AXIS);
+        glm::mat4 matrix =
+            glm::ortho(-radius, radius, -radius, radius, margin, margin + depthSpan) * lightView;
 
-        glm::vec3 eye = lightDir * lightDistance;
+        lightSpaceMatrices.push_back(matrix);
+        data.lightSpaceMatrices[i] = matrix;
+        packed(data.cascadeSplits, i) = sliceFar;
+        // In [0,1] map depth, scaled to texels: a flat NDC bias here was worth metres of slop.
+        packed(data.cascadeBiases, i) = ShadowState::cascadeBiasTexels * texel / depthSpan;
+        packed(data.cascadeTexelSizes, i) = texel;
+    }
+    data.params = glm::vec4(ShadowState::cascadeBlendFraction, static_cast<float>(count),
+                            ShadowState::normalOffsetTexels, 0.0f);
 
-        // use a fixed-space reference matrix for lightView
-        glm::mat4 lightView = glm::lookAt(eye, glm::vec3(0.f), CameraConstants::WORLD_UP_AXIS);
-
-        glm::vec4 lightSpaceSceneCenter = lightView * glm::vec4(sceneCenter, 1.f);
-
-        lightSpaceSceneCenter.x =
-            std::floor(lightSpaceSceneCenter.x / worldUnitsPerTexel) * worldUnitsPerTexel;
-        lightSpaceSceneCenter.y =
-            std::floor(lightSpaceSceneCenter.y / worldUnitsPerTexel) * worldUnitsPerTexel;
-
-        glm::vec4 snappedToGridSceneCenter = glm::inverse(lightView) * lightSpaceSceneCenter;
-
-        glm::mat4 lightViewSnapped =
-            glm::lookAt(glm::vec3(snappedToGridSceneCenter) + lightDir * lightDistance,
-                        glm::vec3(snappedToGridSceneCenter), CameraConstants::WORLD_UP_AXIS);
-
-        // eye sits `lightDistance` from center, and every corner is within `radius` of center, so
-        // the closest/farthest a corner can be from eye is lightDistance -/+ radius -- symmetric
-        // regardless of camera facing direction.
-        float shadowNearPlaneDynamic = std::max(0.1f, lightDistance - radius);
-        float shadowFarPlaneDynamic = lightDistance + radius + 10.0f;  // margin for safety
-
-        glm::mat4 lightProjection =
-            glm::ortho(-shadowOrthoHalfExtent, shadowOrthoHalfExtent, -shadowOrthoHalfExtent,
-                       shadowOrthoHalfExtent, shadowNearPlaneDynamic, shadowFarPlaneDynamic);
-
-        lightSpaceMatrices.push_back(lightProjection * lightViewSnapped);
-        lightProjections.push_back(lightProjection);
-
-        // Depth-compare bias for this cascade, expressed in the [0,1] depth range the shadow map
-        // stores: ~2 texels' worth of world-space slop, normalized by the cascade's depth span.
-        // A flat NDC constant (the old 0.005..0.05) is worth *meters* over these ranges and
-        // erased all terrain self-shadowing.
-        ShadowState::cascadeData.cascadeBiases[i / 4][i % 4] =
-            (2.0f * worldUnitsPerTexel) / (shadowFarPlaneDynamic - shadowNearPlaneDynamic);
+    // Unused slots: splits at FLT_MAX so the shader never selects them, the rest mirrors the last.
+    const int last = count - 1;
+    for (int i = count; i < CascadeData::maxCascades; i++) {
+        data.lightSpaceMatrices[i] = data.lightSpaceMatrices[last];
+        packed(data.cascadeSplits, i) = std::numeric_limits<float>::max();
+        packed(data.cascadeBiases, i) = packed(data.cascadeBiases, last);
+        packed(data.cascadeTexelSizes, i) = packed(data.cascadeTexelSizes, last);
     }
 
-    for (int i = 0; i < ShadowState::shadowCascadeCount; i++) {
-        ShadowState::cascadeData.lightSpaceMatrices[i] = lightSpaceMatrices[i];
-        ShadowState::cascadeData.cascadeSplits[i / 4][i % 4] = splits[i + 1];
-    }
-    // The shader's cascade-selection loop always checks every UBO slot; when running with fewer
-    // cascades the unused slots would otherwise keep whatever matrices/splits the previous count
-    // last wrote (frozen at an old camera position -> everything projects to the border -> no
-    // shadows). Park the splits at FLT_MAX so selection can never land past the live cascades,
-    // and mirror the last live matrix/bias in case of FP edge cases.
-    int last = ShadowState::shadowCascadeCount - 1;
-    for (int i = ShadowState::shadowCascadeCount; i < CascadeData::maxCascades; i++) {
-        ShadowState::cascadeData.lightSpaceMatrices[i] =
-            lightSpaceMatrices[last];
-        ShadowState::cascadeData.cascadeSplits[i / 4][i % 4] = std::numeric_limits<float>::max();
-        ShadowState::cascadeData.cascadeBiases[i / 4][i % 4] =
-            ShadowState::cascadeData.cascadeBiases[last / 4][last % 4];
-    }
+    // Uploaded once a frame here; every shader that reads the cascades shares this buffer.
+    glBindBuffer(GL_UNIFORM_BUFFER, ShadowState::cascadeUBO);
+    glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(ShadowState::cascadeData),
+                    &ShadowState::cascadeData);
+    glBindBuffer(GL_UNIFORM_BUFFER, 0);
 }
 
 void renderShadowPass() {
+    const SunState& sun = Registry.get<SunState>(ModelRegistry.getEntity("sun"));
+    // With the sun's light at zero (below the horizon) its shadows can't show, so skip them.
+    const glm::vec3 sunLight = sun.sunColor * sun.lightStrength;
+    if (std::max({sunLight.r, sunLight.g, sunLight.b}) <= 0.0f) return;
+
     computeLightSpaceMatrices();
     std::vector<InstancedCaster> instancedCasters = collectInstancedCasters();
-    glm::vec3 sunDirection =
-        glm::normalize(Registry.get<SunState>(ModelRegistry.getEntity("sun")).position);
+    // The tree quads face the stepped direction the cascades were rendered from.
+    const glm::vec3 sunDirection = ShadowState::shadowSunDirection;
 
+    const std::vector<ModelCaster> modelCasters = collectModelCasters();
     ShaderProgram* shadowShader = Display.getShadowDepthShader();
 
     glViewport(0, 0, ShadowState::shadowMapSize, ShadowState::shadowMapSize);
     glBindFramebuffer(GL_FRAMEBUFFER, ShadowState::shadowMapFBO);
-    // The previous frame can leave depthMask=false, and both glClear and the depth-only
-    // draws below silently no-op while the write mask is off -- without this the cascade
-    // textures freeze at their frame-1 contents. combine() (last thing each frame) also leaves
-    // GL_DEPTH_TEST disabled for its fullscreen quad, and depth writes only happen while depth
-    // testing is enabled -- with it off, this whole pass rasterizes but stores nothing and the
-    // maps stay at their cleared 1.0. Routed through the GLState setters so GLState::current stays
-    // authoritative rather than being hand-updated alongside each raw gl call.
+    // Earlier passes leave depth writes or testing off, and then this pass would store nothing.
     GLState::setDepthMask(true);
     GLState::setDepthTest(true);
     GLState::setCullFace(false);
@@ -442,42 +496,29 @@ void renderShadowPass() {
     for (int i = 0; i < ShadowState::shadowCascadeCount; i++) {
         glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
                                   ShadowState::shadowTextureArray, 0, i);
-        // Clear per layer: glClear only touches the currently attached layer, so a single clear
-        // before the loop would leave every other cascade accumulating stale min-depths forever.
-        glClear(GL_DEPTH_BUFFER_BIT);
+        glClear(GL_DEPTH_BUFFER_BIT);  // clears only the attached layer, so once per cascade
 
+        const glm::mat4& toClip = lightSpaceMatrices[i];
         shadowShader->use();
-        shadowShader->setMat4("lightSpaceMatrix", lightSpaceMatrices[i]);
+        shadowShader->setMat4("lightSpaceMatrix", toClip);
 
-        auto chunkView = Registry.view<ChunkRenderable>();
-        for (auto entity : chunkView) {
-            auto& renderable = chunkView.get<ChunkRenderable>(entity);
-            shadowShader->setMat4("model", glm::mat4(1.0f));
-            shadowShader->setInt("skinSlot", -1);
-            renderable.model->render(shadowShader, 0, /*ignoreCulling=*/true,
-                                     /*bindTextures=*/false, GL_TRIANGLES);
-        }
-
-        auto renderableView = Registry.view<Renderable>();
-        for (auto entity : renderableView) {
-            auto& renderable = renderableView.get<Renderable>(entity);
-            if (renderable.layer == RenderLayer::Skybox || renderable.layer == RenderLayer::Sun)
-                continue;
-
-            shadowShader->setMat4("model", UniformUpdater::calculateModelMatrix(entity));
-            auto* animation = Registry.try_get<AnimationState>(entity);
-            shadowShader->setInt("skinSlot", animation ? animation->skinSlot : -1);
-            renderable.model->render(shadowShader, 0, /*bindTextures=*/false);
+        drawTerrain(shadowShader, [&](const ChunkSlot& slot) {
+            return boxReachesCascade(toClip, 0.5f * (slot.aabbMin + slot.aabbMax),
+                                     0.5f * (slot.aabbMax - slot.aabbMin));
+        });
+        for (const ModelCaster& caster : modelCasters) {
+            if (!caster.bounded ||
+                boxReachesCascade(toClip * caster.transform, caster.center, caster.halfExtent))
+                caster.draw(shadowShader);
         }
 
         // Nearest cascade: full geometry up close, quads beyond. Other near cascades: quads only.
         if (i >= treeCascadeCount()) continue;
         for (const InstancedCaster& caster : instancedCasters) {
-            if (i == 0 || !caster.imposter) drawFullGeometry(caster, lightSpaceMatrices[i]);
-            if (caster.imposter) {
-                GLuint firstQuad = i == 0 ? caster.firstDistantQuad : 0;
-                drawQuads(caster, lightSpaceMatrices[i], sunDirection, firstQuad);
+            if (i == 0 || !caster.imposter) {
+                drawFullGeometry(*caster.model, toClip, caster.fullCount[i]);
             }
+            if (caster.imposter) drawQuads(caster, toClip, sunDirection, caster.quadCount[i]);
         }
     }
 
@@ -533,6 +574,7 @@ void renderSpotShadows(std::span<const SpotShadowCaster> casters) {
 
     SpotShadowData data{};
     const float nearPlane = ShadowState::spotShadowNearPlane;
+    const std::vector<ModelCaster> modelCasters = collectModelCasters();
 
     glViewport(0, 0, ShadowState::spotShadowMapSize, ShadowState::spotShadowMapSize);
     glBindFramebuffer(GL_FRAMEBUFFER, ShadowState::spotShadowFBO);
@@ -562,7 +604,10 @@ void renderSpotShadows(std::span<const SpotShadowCaster> casters) {
         glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
                                   ShadowState::spotShadowTextureArray, 0, i);
         glClear(GL_DEPTH_BUFFER_BIT);
-        drawSpotCasters(caster, viewProjection);
+        // Holds the whole lit cone, and any blocker lies between the light and what it lights.
+        const SpotCone cone{caster.position, forward, caster.range, std::sin(0.5f * fov),
+                            std::cos(0.5f * fov)};
+        drawSpotCasters(caster, cone, modelCasters, viewProjection);
     }
 
     glBindBuffer(GL_UNIFORM_BUFFER, ShadowState::spotShadowUBO);

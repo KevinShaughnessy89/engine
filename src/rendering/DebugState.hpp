@@ -37,6 +37,14 @@ inline float currentFPS = 0.0f;
 // Rendering tab: toggles Renderer::drawAxisLines()'s world-origin XYZ gizmo.
 inline bool showAxisGizmo = false;
 
+// Shadow tab: light shafts marched through the shadow maps (Renderer::renderVolumetrics()).
+inline bool volumetricsEnabled = true;
+inline float volumetricDensity = 0.0002f;  // share of light scattered per metre
+inline float volumetricAnisotropy = 0.6f;
+inline float volumetricMaxDistance = 300.0f;
+inline int volumetricSteps = 16;
+inline float volumetricSpotScattering = 1.0f;
+
 // Sky tab: while true, Game::updateWorldState() skips SunHelper::updateSunState() so the
 // per-frame sun simulation doesn't stomp the debug panel's manual SunState edits (and so
 // DebugPanel's cached "original" values have something stable to Revert to). Set the first time

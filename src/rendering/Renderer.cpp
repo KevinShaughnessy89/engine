@@ -34,6 +34,7 @@
 #include "rendering/ModelLoader.hpp"
 #include "rendering/OcclusionMapGenerator.hpp"
 #include "rendering/ShaderProgram.hpp"
+#include "rendering/ShadowState.hpp"
 
 void Renderer::init() {
     initializeFramebuffer();
@@ -64,9 +65,16 @@ void Renderer::updateFramebufferWindowSize() {
                      GL_FLOAT, nullptr);
     }
 
+    for (int i = 0; i < 2; ++i) {
+        glBindTexture(GL_TEXTURE_2D, volumetricTex[i]);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, volumetricWidth(), volumetricHeight(), 0,
+                     GL_RGBA, GL_FLOAT, nullptr);
+    }
+
+    glBindTexture(GL_TEXTURE_2D, sceneDepthTex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, windowWidth, windowHeight, 0,
+                 GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, nullptr);
     glBindFramebuffer(GL_FRAMEBUFFER, sceneFBO);
-    glBindRenderbuffer(GL_RENDERBUFFER, rbo);
-    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, windowWidth, windowHeight);
 }
 
 void debug() {
@@ -523,11 +531,16 @@ void Renderer::initializeFramebuffer() {
     if (err != GL_NO_ERROR) {
         std::cout << "OpenGL error after texture setup: " << std::hex << err << std::endl;
     }
-    // Add depth for scene rendering
-    glGenRenderbuffers(1, &rbo);
-    glBindRenderbuffer(GL_RENDERBUFFER, rbo);
-    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, windowWidth, windowHeight);
-    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, rbo);
+    glGenTextures(1, &sceneDepthTex);
+    glBindTexture(GL_TEXTURE_2D, sceneDepthTex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, windowWidth, windowHeight, 0,
+                 GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D,
+                           sceneDepthTex, 0);
 
     GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
     std::string statusString;
@@ -579,12 +592,81 @@ void Renderer::initializeFramebuffer() {
                                0);
     }
 
+    glGenFramebuffers(2, volumetricFBO);
+    glGenTextures(2, volumetricTex);
+    for (int i = 0; i < 2; ++i) {
+        glBindFramebuffer(GL_FRAMEBUFFER, volumetricFBO[i]);
+        glBindTexture(GL_TEXTURE_2D, volumetricTex[i]);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, volumetricWidth(), volumetricHeight(), 0,
+                     GL_RGBA, GL_FLOAT, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                               volumetricTex[i], 0);
+    }
+
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
 void Renderer::renderWithBlur() {
+    renderVolumetrics();
     blur();
     combine();
+}
+
+// Marches each half-size pixel's view ray through the shadow maps, then blurs away the jitter.
+void Renderer::renderVolumetrics() {
+    if (!DebugState::volumetricsEnabled) return;
+    TracyGpuZone("volumetrics");
+    GLState::setBlend(false);
+    glBindFramebuffer(GL_FRAMEBUFFER, volumetricFBO[0]);
+    glViewport(0, 0, volumetricWidth(), volumetricHeight());
+
+    ShaderProgram* shader = Display.getVolumetricShader();
+    shader->use();
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, sceneDepthTex);
+    shader->setInt("sceneDepth", 0);
+    glActiveTexture(GL_TEXTURE0 + ShadowState::shadowMapTextureUnit);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, ShadowState::shadowTextureArray);
+    shader->setInt("shadowMapArray", ShadowState::shadowMapTextureUnit);
+    glActiveTexture(GL_TEXTURE0);
+
+    const ViewState& view = Registry.get<ViewState>(CameraController::activeCamera);
+    glm::mat4 viewMatrix =
+        glm::lookAtRH(view.position, view.position + view.forward, CameraConstants::WORLD_UP_AXIS);
+    shader->setMat3("cameraBasis", glm::transpose(glm::mat3(viewMatrix)));
+    shader->setVec3("cameraPosition", view.position);
+    float tanHalfFovY = std::tan(glm::radians(DisplayState::perspectiveFOV) * 0.5f);
+    shader->setVec2("tanHalfFov", glm::vec2(tanHalfFovY * DisplayState::aspect, tanHalfFovY));
+    shader->setFloat("nearPlane", DisplayState::nearPlane);
+    shader->setFloat("farPlane", DisplayState::farPlane);
+
+    // Same light the terrain gets: toward sun.position, at sunColor * lightStrength.
+    const SunState& sun = Registry.get<SunState>(ModelRegistry.getEntity("sun"));
+    glm::vec3 sunDirection =
+        glm::length(sun.position) > 0.0f ? glm::normalize(sun.position) : glm::vec3(0.0f);
+    shader->setVec3("sunDirection", sunDirection);
+    shader->setVec3("sunColor", sun.sunColor * sun.lightStrength);
+
+    shader->setFloat("density", DebugState::volumetricDensity);
+    shader->setFloat("maxDistance", DebugState::volumetricMaxDistance);
+    shader->setInt("stepCount", DebugState::volumetricSteps);
+    shader->setFloat("anisotropy", DebugState::volumetricAnisotropy);
+    shader->setFloat("spotScattering", DebugState::volumetricSpotScattering);
+    drawQuad();
+
+    ShaderProgram* blurShader = Display.getBlurShader();
+    blurShader->use();
+    blurShader->setInt("image", 0);
+    for (int pass = 0; pass < 2; ++pass) {
+        glBindFramebuffer(GL_FRAMEBUFFER, volumetricFBO[1 - pass]);
+        blurShader->setBool("horizontal", pass == 0);
+        glBindTexture(GL_TEXTURE_2D, volumetricTex[pass]);
+        drawQuad();
+    }
 }
 
 // Shrinks the sun mask and the scene's bright light, then blurs them across and down. One round
@@ -657,6 +739,12 @@ void Renderer::combine() {
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, pingpongTex[0]);  // final blurred bloom
     combineShader->setInt("bloomBlur", 1);
+
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D, volumetricTex[0]);
+    combineShader->setInt("volumetricTex", 2);
+    combineShader->setFloat("volumetricStrength", DebugState::volumetricsEnabled ? 1.0f : 0.0f);
+    glActiveTexture(GL_TEXTURE0);
 
     const SunState& sun = Registry.get<SunState>(ModelRegistry.getEntity("sun"));
     float brightness = glm::dot(sun.sunColor, glm::vec3(0.2126f, 0.7152f, 0.0722f));

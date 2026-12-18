@@ -1,12 +1,15 @@
 #pragma once
 
 struct CascadeData {
-    static constexpr int maxCascades = 8;  // must match shadows.glsl
+    static constexpr int maxCascades = 8;  // must match MAX_CASCADES in shadows.glsl
+    static_assert(maxCascades % 4 == 0, "splits and biases are packed four to a vec4");
     glm::mat4 lightSpaceMatrices[maxCascades];
     // Packed four to a vec4, since std140 would pad a float array to 16 bytes per element.
     glm::vec4 cascadeSplits[maxCascades / 4] = {};
     // Depth-compare bias per cascade, in the shadow map's [0,1] depth units.
     glm::vec4 cascadeBiases[maxCascades / 4] = {};
+    glm::vec4 cascadeTexelSizes[maxCascades / 4] = {};  // world width of one shadow texel
+    glm::vec4 params{0.0f};  // x blend band share, y live cascade count, z normal offset in texels
 };
 
 // The shadow maps of the spot lights that cast them, one array layer each.
@@ -20,11 +23,21 @@ namespace ShadowState {
 inline CascadeData cascadeData;
 inline GLuint shadowMapFBO;
 inline int shadowMapSize = 2048;
-inline float shadowNearPlane = 1.0f;
 inline float shadowFarPlane = 600.0f;  // where the near cascades end
 inline float distantShadowEnd = 4000.0f;  // where the last cascade ends
 // Mutable at runtime via the debug panel's Shadow tab, up to CascadeData::maxCascades.
 inline int shadowCascadeCount = 4;
+// Near cascade splits: 0 spaces them evenly, 1 logarithmically (finer texels near the camera).
+inline float cascadeSplitLambda = 0.75f;
+// Constant depth-compare bias, in shadow texels; the normal offset handles tilted surfaces.
+inline float cascadeBiasTexels = 1.0f;
+// How far a receiver is lifted along its normal before the lookup, in texels, at full tilt.
+inline float normalOffsetTexels = 1.5f;
+// Share of each cascade's depth range, at its far end, spent fading into the next cascade.
+inline float cascadeBlendFraction = 0.1f;
+// The shadows' sun direction only follows the sun once it has turned this far, to stop texel crawl.
+inline float sunDirectionStepDegrees = 0.2f;
+inline glm::vec3 shadowSunDirection{0.0f};  // the direction the cascades were last rendered from
 inline GLuint shadowTextureArray;
 inline GLuint cascadeUBO;
 // Fixed unit well past any per-entity material sampler count, so it never collides with

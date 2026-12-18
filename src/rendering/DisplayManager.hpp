@@ -35,6 +35,7 @@ class DisplayManager {
     ShaderProgram* getBlurShader() { return blurShader; }
     ShaderProgram* getBloomExtractShader() { return bloomExtractShader; }
     ShaderProgram* getCombineShader() { return combineShader; }
+    ShaderProgram* getVolumetricShader() { return volumetricShader; }
     ShaderProgram* getSunShader() { return sunShader; }
     ShaderProgram* getWaterShader() { return waterShader; }
     ShaderProgram* getShadowDepthShader() { return shadowDepthShader; }
@@ -79,6 +80,7 @@ class DisplayManager {
     ShaderProgram* blurShader;
     ShaderProgram* bloomExtractShader;
     ShaderProgram* combineShader;
+    ShaderProgram* volumetricShader;
     ShaderProgram* sunShader;
     ShaderProgram* waterShader;
     ShaderProgram* shadowDepthShader;

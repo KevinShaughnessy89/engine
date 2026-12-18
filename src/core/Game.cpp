@@ -85,6 +85,10 @@ void GLAPIENTRY DebugCallback(GLenum source, GLenum type, GLuint id, GLenum seve
     std::cerr << "GL DEBUG MESSAGE\n";
     std::cerr << "ID: " << id << "\n";
     std::cerr << "Message: " << message << "\n";
+    GLint program = 0, drawFramebuffer = 0;  // TEMP: which draw triggers recompile warnings
+    glGetIntegerv(GL_CURRENT_PROGRAM, &program);
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &drawFramebuffer);
+    std::cerr << "Program: " << program << "  Draw framebuffer: " << drawFramebuffer << "\n";
 
     std::cerr << "Source: ";
     switch (source) {

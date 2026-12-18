@@ -280,21 +280,13 @@ int ChunkModel::findSlot(const glm::vec3& aabbMin, int lod) const {
     return -1;
 }
 
-namespace {
-bool touchesSphere(const ChunkSlot& slot, const std::optional<glm::vec4>& sphere) {
-    if (!sphere) return true;
-    glm::vec3 nearest = glm::clamp(glm::vec3(*sphere), slot.aabbMin, slot.aabbMax);
-    glm::vec3 offset = nearest - glm::vec3(*sphere);
-    return glm::dot(offset, offset) <= sphere->w * sphere->w;
-}
-}  // namespace
-
 void ChunkModel::render(ShaderProgram* shader, GLuint firstFreeTextureId, bool ignoreCulling,
-                        bool bindTextures, GLenum primitive, std::optional<glm::vec4> cullSphere) {
+                        bool bindTextures, GLenum primitive,
+                        const std::function<bool(const ChunkSlot&)>& keep) {
     ZoneScoped;
     bool anyVisible = false;
     for (auto& s : slots) {
-        if (s.active && ((ignoreCulling || s.shouldRender)) && touchesSphere(s, cullSphere)) {
+        if (s.active && ((ignoreCulling || s.shouldRender)) && (!keep || keep(s))) {
             anyVisible = true;
             break;
         }
@@ -332,7 +324,7 @@ void ChunkModel::render(ShaderProgram* shader, GLuint firstFreeTextureId, bool i
 
             for (auto& s : slots) {
                 if (!s.active || (!ignoreCulling && !s.shouldRender) || s.lod != Lod) continue;
-                if (!touchesSphere(s, cullSphere)) continue;
+                if (keep && !keep(s)) continue;
 
                 // XZ distance to the chunk's nearest AABB point: corner-based 3D distance made the
                 // tier rings anisotropic (diagonally scattered) and shift with camera altitude.

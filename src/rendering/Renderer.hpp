@@ -78,9 +78,13 @@ class Renderer {
     void renderWithBlur();
     void combine();
     void blur();
+    void renderVolumetrics();
     int windowWidth;
     int windowHeight;
-    GLuint rbo;
+    GLuint sceneDepthTex;  // a texture, not a renderbuffer, so the volumetric pass can read it
+    GLuint volumetricFBO[2], volumetricTex[2];
+    int volumetricWidth() const { return std::max(1, windowWidth / 2); }
+    int volumetricHeight() const { return std::max(1, windowHeight / 2); }
     GLuint quadVAO, quadVBO;
     GLuint sceneFBO, sceneTex;
     GLuint boneSSBO;

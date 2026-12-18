@@ -6,7 +6,6 @@
 
 namespace ShadowMapGenerator {
 inline std::vector<glm::mat4> lightSpaceMatrices;
-inline std::vector<glm::mat4> lightProjections;
 
 void init();
 void renderShadowPass();

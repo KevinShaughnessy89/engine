@@ -4,6 +4,8 @@ in vec2 TexCoords;
 
 uniform sampler2D sceneTex;
 uniform sampler2D bloomBlur;  // blurred bright light in rgb, blurred sun mask in alpha
+uniform sampler2D volumetricTex;  // light scattered by the air, at half size
+uniform float volumetricStrength;
 uniform vec3 sunGlowColor;
 uniform float bloomStrength;
 uniform float time;
@@ -69,6 +71,7 @@ void main() {
     hdrColor.g = texture(sceneTex, uv).g + bloomAt(uv).g;
     hdrColor.b = texture(sceneTex, uv - vec2(aberrationAmount, 0.0)).b +
                  bloomAt(uv - vec2(aberrationAmount, 0.0)).b;
+    hdrColor += texture(volumetricTex, uv).rgb * volumetricStrength;
 
     // 2. Vignette - darken edges
     float vignette = 1.0 - dot(uv - 0.5, uv - 0.5) * vignetteStrength;

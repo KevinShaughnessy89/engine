@@ -147,9 +147,6 @@ void updateUniforms(ShaderProgram* shader, entt::entity entity) {
             glBindTexture(GL_TEXTURE_2D_ARRAY, ShadowState::shadowTextureArray);
             shader->setInt(toCString(UniformName::ShadowMapArray),
                            ShadowState::shadowMapTextureUnit);
-
-            updateUBO(ShadowState::cascadeUBO, &ShadowState::cascadeData,
-                      sizeof(ShadowState::cascadeData));
         }
         if (name == toCString(UniformName::GridRes)) {
             if (terrainTreeImposter) {
