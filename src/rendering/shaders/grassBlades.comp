@@ -1,0 +1,222 @@
+#version 430 core
+
+#include "groundCover.glsl"
+#include "groundDetail.glsl"
+#include "shadows.glsl"
+#include "spotLights.glsl"
+#include "grassBlade.glsl"
+
+// Works out every candidate blade once and keeps the ones that grow and can be seen.
+
+layout(local_size_x = 64) in;
+
+// One tile's blades, numbered from firstCandidate across the whole dispatch.
+struct GrassTile {
+    ivec2 tile;
+    float tileSize;
+    int bladesPerTile;
+    int firstCandidate;
+    int bladeCount;
+    int segments;
+    int isFarField;
+};
+layout(std430, binding = 6) readonly buffer GrassTiles {
+    GrassTile tiles[];
+};
+
+uniform int tileCount;
+uniform int candidateCount;
+uniform int bladeCapacity;
+uniform vec4 frustumPlanes[6];
+
+uniform mat4 view;
+uniform mat4 projection;
+uniform float screenHeight;
+uniform float time;
+
+uniform float fullDensityDistance;
+uniform float densityFalloff;
+uniform vec2 handover;  // the distances over which the far field replaces the near one
+uniform float maxDistance;
+uniform float seaLevel;
+
+uniform sampler2D heightBuffer;
+uniform sampler2D normalMapBuffer;
+uniform float worldTexelSize;
+uniform float normalMapBufferSize;
+uniform sampler2DArray textureDiffuseArray;
+uniform float chunkWorldSize;
+
+uniform vec3 sunPosition;
+
+const float MIN_HEIGHT = 0.3;
+const float MAX_HEIGHT = 0.75;
+const float BLADE_WIDTH = 0.03;
+const vec2 WIND_DIRECTION = normalize(vec2(1.0, 0.4));
+const float WIND_SPEED = 4.0;
+const float WIND_STRENGTH = 0.7;
+
+// Must match terrain.frag.
+const int GRASS_LAYER = 0;
+const float DIFFUSE_TILE_SCALE = 128.0;
+
+uint scramble(uint v) {
+    uint state = v * 747796405u + 2891336453u;
+    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+
+float random(inout uint seed) {
+    seed = scramble(seed);
+    return float(seed >> 8u) / 16777216.0;
+}
+
+float cornerHeight(vec2 gridCorner) {
+    return textureLod(heightBuffer, (gridCorner + 0.5) / normalMapBufferSize, 0.0).r;
+}
+
+// Same triangle split as HeightMapGenerator::bilerpHeightAt, so roots sit on the drawn mesh.
+float groundHeight(vec2 worldXZ) {
+    vec2 grid = worldXZ / worldTexelSize;
+    vec2 cell = floor(grid);
+    vec2 f = grid - cell;
+    float topRight = cornerHeight(cell + vec2(1.0, 0.0));
+    float bottomLeft = cornerHeight(cell + vec2(0.0, 1.0));
+    if (f.x + f.y <= 1.0) {
+        float topLeft = cornerHeight(cell);
+        return topLeft + f.x * (topRight - topLeft) + f.y * (bottomLeft - topLeft);
+    }
+    float bottomRight = cornerHeight(cell + 1.0);
+    return bottomRight + (1.0 - f.x) * (bottomLeft - bottomRight) +
+           (1.0 - f.y) * (topRight - bottomRight);
+}
+
+vec3 groundNormal(vec2 worldXZ, out float skyVisibility) {
+    vec2 uv = (worldXZ / worldTexelSize + 0.5) / normalMapBufferSize;
+    vec3 surface = textureLod(normalMapBuffer, uv, 0.0).rgb;
+    vec2 xz = surface.xy;
+    skyVisibility = surface.z;
+    return vec3(xz.x, sqrt(max(0.0, 1.0 - dot(xz, xz))), xz.y);
+}
+
+// The ground's own color around the root, blurred to about a metre.
+vec3 groundColor(vec2 worldXZ) {
+    float mipLevel = log2(float(textureSize(textureDiffuseArray, 0).x)) - 2.0;
+    vec3 uv = vec3(worldXZ / chunkWorldSize * DIFFUSE_TILE_SCALE, GRASS_LAYER);
+    return textureLod(textureDiffuseArray, uv, mipLevel).rgb * GRASS_TINT *
+           broadBrightness(worldXZ);
+}
+
+// One spot light's shadow at the root, or 0 if it lights neither the root nor the tip.
+float bladeSpotVisibility(int light, vec3 root, vec3 tipOffset, vec3 normal) {
+    if (light >= spotLightCount) return 0.0;
+    vec3 toLight;
+    vec3 atRoot = spotLightRadiance(spotLights[light], root, toLight);
+    vec3 atTip = spotLightRadiance(spotLights[light], root + tipOffset, toLight);
+    if (dot(atRoot, atRoot) <= 0.0 && dot(atTip, atTip) <= 0.0) return 0.0;
+    return spotShadowVisibility(spotLights[light], root, normal);
+}
+
+bool outsideFrustum(vec3 center, float radius) {
+    for (int i = 0; i < 6; i++) {
+        if (dot(frustumPlanes[i].xyz, center) + frustumPlanes[i].w < -radius) return true;
+    }
+    return false;
+}
+
+void main() {
+    int candidate = int(gl_GlobalInvocationID.x);
+    if (candidate >= candidateCount) return;
+
+    // The last tile starting at or before this candidate owns it.
+    int low = 0;
+    int high = tileCount - 1;
+    while (low < high) {
+        int middle = (low + high + 1) / 2;
+        if (tiles[middle].firstCandidate <= candidate) low = middle;
+        else high = middle - 1;
+    }
+    GrassTile tile = tiles[low];
+    int blade = candidate - tile.firstCandidate;
+    if (blade >= tile.bladeCount) return;
+
+    uint seed = scramble(uint(tile.tile.x) ^ scramble(uint(tile.tile.y)));
+    vec2 tileOffset = vec2(random(seed), random(seed));
+    seed = scramble(seed ^ uint(blade));
+
+    // The R2 sequence: any first N blades are evenly spread, so a tile is thinned by drawing fewer.
+    vec2 inTile = fract(tileOffset + float(blade) * vec2(0.7548777, 0.5698403));
+    float spacing = tile.tileSize / sqrt(float(tile.bladesPerTile));
+    vec2 jitter = (vec2(random(seed), random(seed)) - 0.5) * spacing;
+    vec2 rootXZ = (vec2(tile.tile) + inTile) * tile.tileSize + jitter;
+
+    float skyVisibility;
+    vec3 normal = groundNormal(rootXZ, skyVisibility);
+    float noise = coverNoise(rootXZ);
+    float cover = grassAmount(noisySlope(normal, noise), noise);
+    if (random(seed) >= cover) return;
+
+    vec3 root = vec3(rootXZ.x, groundHeight(rootXZ), rootXZ.y);
+    root += detailOffset(root, normal);
+    if (root.y < seaLevel || random(seed) < shoreAmount(root.xz, root.y - seaLevel)) return;
+
+    // Blades past the density for this distance shrink away instead of popping.
+    float viewDistance = distance(viewPos, root);
+    float density = min(1.0, pow(fullDensityDistance / viewDistance, densityFalloff));
+    float rank = (float(blade) + 0.5) / float(tile.bladesPerTile);
+    float growth = (1.0 - smoothstep(0.8 * density, density, rank)) *
+                   (1.0 - smoothstep(0.7 * maxDistance, maxDistance, viewDistance));
+
+    // Blades swap fields one by one, each at its own distance, so the handover never shows.
+    float progress = clamp((viewDistance - handover.x) / (handover.y - handover.x), 0.0, 1.0);
+    float swapStart = 0.8 * random(seed);
+    float inFarField = smoothstep(swapStart, swapStart + 0.2, progress);
+    growth *= tile.isFarField != 0 ? inFarField : 1.0 - inFarField;
+    if (growth <= 0.0) return;
+
+    float clump = valueNoise(rootXZ / 1.7);
+    float height = mix(MIN_HEIGHT, MAX_HEIGHT, 0.6 * clump + 0.4 * random(seed)) *
+                   mix(0.5, 1.0, cover) * growth;
+
+    // A blade reaches at most its height from the root in any direction.
+    if (outsideFrustum(root + vec3(0.0, 0.5 * height, 0.0), height)) return;
+
+    float angle = random(seed) * 6.2831853;
+    vec2 facing = vec2(cos(angle), sin(angle));
+
+    // Gusts are noise sliding downwind, so they cross the field as visible waves.
+    float gust = valueNoise((rootXZ - WIND_DIRECTION * WIND_SPEED * time) / 9.0);
+    float flutter = 0.08 * sin(time * 5.0 + random(seed) * 6.2831853);
+    vec2 lean = facing * mix(0.2, 0.9, random(seed)) +
+                WIND_DIRECTION * (WIND_STRENGTH * gust * gust + flutter);
+    vec3 tipOffset = normalize(vec3(lean.x, 1.0, lean.y)) * height;
+
+    float tipTint = random(seed);
+    float detail = 1.0 - smoothstep(0.3 * maxDistance, 0.9 * maxDistance, viewDistance);
+    float pixelSize = 2.0 * viewDistance / (projection[1][1] * screenHeight);
+    float baseWidth = max(BLADE_WIDTH / sqrt(density), pixelSize);
+
+    // One tap per blade is enough: neighbouring blades soften the edge between them.
+    vec3 lightDir = normalize(sunPosition);
+    float rootDepth = -(view * vec4(root, 1.0)).z;
+    float shadow = shadowTap(shadowCoords(root, normal, lightDir, rootDepth), vec2(0.0));
+
+    // Spot shadows are looked up at the root, for the lights that reach the root or the tip.
+    vec4 spotVisibility = vec4(bladeSpotVisibility(0, root, tipOffset, normal),
+                               bladeSpotVisibility(1, root, tipOffset, normal),
+                               bladeSpotVisibility(2, root, tipOffset, normal),
+                               bladeSpotVisibility(3, root, tipOffset, normal));
+
+    GrassBlade record;
+    record.rootHeight = vec4(root, height);
+    record.leanFacing = vec4(lean, angle, baseWidth);
+    record.bits = uvec4(packUnorm4x8(vec4(groundColor(rootXZ), shadow)),
+                          packUnorm4x8(vec4(normal.xz * 0.5 + 0.5, skyAccess(skyVisibility), tipTint)),
+                          packUnorm4x8(spotVisibility), floatBitsToUint(detail));
+
+    if (tile.segments > 1) {
+        blades[atomicAdd(detailedBladeCount, 1u)] = record;
+    } else {
+        blades[bladeCapacity - 1 - int(atomicAdd(simpleBladeCount, 1u))] = record;
+    }
+}

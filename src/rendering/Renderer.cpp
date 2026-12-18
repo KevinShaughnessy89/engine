@@ -27,7 +27,9 @@
 #include "rendering/DisplayManager.hpp"
 #include "rendering/DisplayState.hpp"
 #include "rendering/GrassRenderer.hpp"
+#include "rendering/InstanceCulling.hpp"
 #include "rendering/InstancedModel.hpp"
+#include "rendering/LightManager.hpp"
 #include "rendering/Model.hpp"
 #include "rendering/ModelLoader.hpp"
 #include "rendering/OcclusionMapGenerator.hpp"
@@ -146,68 +148,29 @@ void Renderer::cullInstances(InstancedRenderable& renderable, entt::entity entit
     ZoneScoped;
     ZoneValue(renderable.model->allInstances.size());
     visibleInstances.clear();
-    visibleInstances.reserve(renderable.model->allInstances.size());
 
-    glm::vec3 localExtent;
-    float localRadius;
-    InstanceLOD* lod;
+    const InstanceLOD* lod = Registry.try_get<InstanceLOD>(entity);
     std::array<glm::vec3, 6> planeNormals;
-    {
-        ZoneScopedN("cullInstances: setup (bounding sphere + LOD lookup + plane normals)");
-        // A bounding sphere centered on the instance's own placement point is rotation-invariant
-        // (instancedModel.vert only yaws the mesh around that point), so one radius computed
-        // from the model's local-space AABB covers every instance regardless of its rotation.
-        glm::vec3 localMin = renderable.model->getMinCoordinates();
-        glm::vec3 localMax = renderable.model->getMaxCoordinates();
-        localExtent = glm::vec3(std::max(std::abs(localMin.x), std::abs(localMax.x)),
-                                std::max(std::abs(localMin.y), std::abs(localMax.y)),
-                                std::max(std::abs(localMin.z), std::abs(localMax.z)));
-        localRadius = glm::length(localExtent);
+    for (int i = 0; i < 6; ++i) planeNormals[i] = glm::vec3(frustumPlanes[i]);
 
-        lod = Registry.try_get<InstanceLOD>(entity);
-
-        // frustumPlanes is fixed for the whole call, so truncate to vec3 once here instead of
-        // once per plane per instance in the hot loop below.
-        for (int i = 0; i < 6; ++i) planeNormals[i] = glm::vec3(frustumPlanes[i]);
-    }
-
-    {
-        ZoneScopedN("cullInstances: per-instance loop (frustum + LOD test)");
-        ZoneValue(visibleInstances.capacity());
-        for (const auto& instance : renderable.model->allInstances) {
-            float worldRadius = localRadius * instance.size.x;
-
-            // Cheap coarse reject against the frustum's world-space X/Z bounds before the precise
-            // per-plane test below. This can only ever be looser than the real frustum (it's the
-            // AABB of the frustum's corners projected onto X/Z, expanded by the instance's own
-            // radius), so it never rejects something the precise test would have kept.
-            if (instance.position.x + worldRadius < frustumXZBounds.minX ||
-                instance.position.x - worldRadius > frustumXZBounds.maxX ||
-                instance.position.z + worldRadius < frustumXZBounds.minZ ||
-                instance.position.z - worldRadius > frustumXZBounds.maxZ) {
-                continue;
-            }
-
-            bool outside = false;
-            for (int i = 0; i < 6; ++i) {
-                float distance = glm::dot(planeNormals[i], instance.position) + frustumPlanes[i].w;
-                if (distance < -worldRadius) {
-                    outside = true;
-                    break;
-                }
-            }
-            if (outside) continue;
-
-            if (lod) {
-                bool isFar = glm::distance2(cameraPosition, instance.position) >=
-                             lod->switchDistance * lod->switchDistance;
-                if (isFar != lod->isFarVariant) continue;
-            }
-
-            visibleInstances.push_back(instance);
-        }
-        ZoneValue(visibleInstances.size());
-    }
+    // The frustum's X/Z footprint is the coarse area; the planes and LOD side are the exact test.
+    GroundRect footprint{{frustumXZBounds.minX, frustumXZBounds.minZ},
+                         {frustumXZBounds.maxX, frustumXZBounds.maxZ}};
+    restrictInstances(entity, *renderable.model, footprint,
+                      [&](const InstancedMeshVertex& instance, const InstanceSphere& sphere) {
+                          for (int i = 0; i < 6; ++i) {
+                              float distance =
+                                  glm::dot(planeNormals[i], sphere.center) + frustumPlanes[i].w;
+                              if (distance < -sphere.radius) return;
+                          }
+                          if (lod) {
+                              bool isFar = glm::distance2(cameraPosition, instance.position) >=
+                                           lod->switchDistance * lod->switchDistance;
+                              if (isFar != lod->isFarVariant) return;
+                          }
+                          visibleInstances.push_back(instance);
+                      });
+    ZoneValue(visibleInstances.size());
 }
 
 namespace {
@@ -315,6 +278,7 @@ void Renderer::renderBatches(double deltaTime) {
 
     // First, because the shadow and occlusion passes draw the same pose as the main one.
     AnimationRenderer::updateAnimationState(deltaTime, boneSSBO);
+    Light.update();
 
     {
         ZoneScopedN("renderBatches: sky lighting");
@@ -326,6 +290,12 @@ void Renderer::renderBatches(double deltaTime) {
         ZoneScopedN("renderBatches: shadow pass");
         TracyGpuZone("shadow pass");
         ShadowMapGenerator::renderShadowPass();
+    }
+
+    {
+        ZoneScopedN("renderBatches: spot shadows");
+        TracyGpuZone("spot shadows");
+        ShadowMapGenerator::renderSpotShadows(Light.shadowCasters());
     }
 
     // After the shadow pass, which fills the instance buffers with its own list, and before the
@@ -363,7 +333,7 @@ void Renderer::renderBatches(double deltaTime) {
 
         // Drawn once everything solid is down, so it blends over what is under the surface.
         if (currentBatch.layer == RenderLayer::Weather && DebugState::showWater) {
-            WaterRenderer::render(Display.getWaterShader());
+            WaterRenderer::render(Display.getWaterShader(), *this);
         }
 
         ShaderProgram* shader = useShader(currentBatch.shaderType);
@@ -373,7 +343,7 @@ void Renderer::renderBatches(double deltaTime) {
                 UniformUpdater::updateUniforms(shader, terrain);
                 UniformUpdater::updateTextureUniform(shader, terrain);
                 GLState::applyState(currentBatch.layer, GLStateFlags::forLayer(currentBatch.layer));
-                GrassRenderer::render(shader, *this);
+                GrassRenderer::render(shader, *this, terrain);
             }
         }
 
@@ -604,9 +574,7 @@ void Renderer::initializeFramebuffer() {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        // The blit from sceneTex delivers the sun mask in alpha, so every channel reads that.
-        GLint swizzle[4] = {GL_ALPHA, GL_ALPHA, GL_ALPHA, GL_ONE};
-        glTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_RGBA, swizzle);
+        // Bright scene color in rgb, the sun mask in alpha.
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, pingpongTex[i],
                                0);
     }
@@ -619,15 +587,33 @@ void Renderer::renderWithBlur() {
     combine();
 }
 
-// Shrinks the sun mask, then blurs them across and down. One round leaves the glow square
-// (the footprint of the blur itself); repeating it rounds the glow off into a circle.
+// Shrinks the sun mask and the scene's bright light, then blurs them across and down. One round
+// leaves the glow square (the footprint of the blur itself); repeating it rounds the glow off into
+// a circle.
 void Renderer::blur() {
     TracyGpuZone("bloom");
+    // The blit carries the sun mask (in alpha) down to bloom size, into the buffer the blur starts
+    // by overwriting.
     glBindFramebuffer(GL_READ_FRAMEBUFFER, sceneFBO);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, pingpongFBO[0]);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, pingpongFBO[1]);
     glBlitFramebuffer(0, 0, windowWidth, windowHeight, 0, 0, bloomWidth(), bloomHeight(),
                       GL_COLOR_BUFFER_BIT, GL_LINEAR);
     GLState::setBlend(false);
+    glViewport(0, 0, bloomWidth(), bloomHeight());
+
+    ShaderProgram* extractShader = Display.getBloomExtractShader();
+    extractShader->use();
+    glBindFramebuffer(GL_FRAMEBUFFER, pingpongFBO[0]);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, sceneTex);
+    extractShader->setInt("scene", 0);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, pingpongTex[1]);
+    extractShader->setInt("sunMask", 1);
+    extractShader->setFloat("threshold", bloomThreshold);
+    extractShader->setFloat("knee", bloomKnee);
+    drawQuad();
+    glActiveTexture(GL_TEXTURE0);
 
     ShaderProgram* blurShader = Display.getBlurShader();
     blurShader->use();
@@ -677,6 +663,7 @@ void Renderer::combine() {
     constexpr float glowStrength = 2.0f;
     combineShader->setVec3("sunGlowColor", sun.sunColor * std::max(0.0f, brightness - 0.1f) *
                                                sun.intensity * glowStrength);
+    combineShader->setFloat("bloomStrength", bloomStrength);
 
     drawQuad();
 }

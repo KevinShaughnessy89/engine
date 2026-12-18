@@ -66,10 +66,14 @@ void main() {
         // reflection would light up the whole card at once. imposterModel.frag omits it too.
         vec3 sun = lightColor * max(dot(norm, lightDir), 0.0) / PI;
         vec3 sky = texture(irradianceMap, norm).rgb * ambientStrength * ssao;
-        result = surface.albedo * (sun + sky);
+        // No sheen for the same reason as the sun above.
+        Surface leaf = surface;
+        leaf.specularScale = 0.0;
+        result = surface.albedo * (sun + sky) + spotLightsTotal(leaf, FragPos, viewDir);
     } else {
         result = sunLight(surface, viewDir, lightDir, lightColor) +
-                 skyLight(surface, viewDir) * ambientStrength * ssao;
+                 skyLight(surface, viewDir) * ambientStrength * ssao +
+                 spotLightsTotal(surface, FragPos, viewDir);
     }
     FragColor = vec4(result, alpha);
 }

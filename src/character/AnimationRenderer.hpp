@@ -20,4 +20,9 @@ extern std::unordered_map<std::string, AnimationRegistry> registry;
 void updateAnimationState(float deltaTime, GLuint ssbo);
 void startClipTransition(AnimationState& animationState, int nextClipID);
 
+// Bone ID by name (as stored in the skeleton, without the Mixamo prefix), or -1 if there's none.
+int findBone(entt::entity entity, const std::string& name);
+// The bone's pose from the last animation update, in world space; empty without a skeleton.
+std::optional<glm::mat4> getBoneWorldTransform(entt::entity entity, int boneID);
+
 }  // namespace AnimationRenderer

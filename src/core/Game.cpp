@@ -280,6 +280,7 @@ bool Game::init() {
     // EVENT HANDLING
     Input.addKeyObserver(&systemCore->movementController);
     Input.addKeyObserver(&systemCore->systemKeyBinder);
+    Input.addKeyObserver(&systemCore->headlamp);
     Input.addKeyObserver(&Projectiles);
     Input.addMouseObserver(&Projectiles);
     Input.addMouseObserver(&systemCore->movementController);
@@ -296,6 +297,7 @@ bool Game::init() {
     Physics.init();
     // WINDOW AND CALLBACKS
     mainMenu.init(window);
+    hud.init();
 
     glfwSetWindowUserPointer(window, &Input);
     glfwSetKeyCallback(window, Input.keyboard_callback_);
@@ -322,6 +324,8 @@ bool Game::init() {
     // Environment.init() depends on ModelRegistry.loadScene() having run
     Environment.init();
     systemCore->characterController.init();
+    systemCore->headlamp.init();
+    Light.init();
     Display.init();
 
     return true;
@@ -446,6 +450,7 @@ void Game::updateMainThread(double deltaTime, double currentTime) {
             {
                 ZoneScopedN("updateMainThread: Display.render");
                 Display.render(deltaTime);
+                hud.render();
             }
             {
                 ZoneScopedN("updateMainThread: Registry.clear<JustCreated>");

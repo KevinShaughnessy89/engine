@@ -19,6 +19,8 @@ const int LAYER_COUNT = 4;
 const vec3 layerTint[LAYER_COUNT] = vec3[](GRASS_TINT, vec3(1.05, 1.0, 0.95),
                                            vec3(0.60, 0.55, 0.50), vec3(0.65, 0.62, 0.58));
 const float layerRoughness[LAYER_COUNT] = float[](0.95, 0.95, 0.85, 0.8);
+// The rock wall map is much shallower than the others.
+const float layerBumpStrength[LAYER_COUNT] = float[](1.0, 1.0, 1.0, 2.5);
 
 const float SCREE_START = 1.0 - cos(radians(35.0));
 const float SCREE_FULL = 1.0 - cos(radians(41.0));
@@ -43,6 +45,7 @@ uniform float screenWidth;
 uniform float screenHeight;
 uniform vec3 lightColor;
 uniform float ambientStrength;
+uniform float seaLevel;
 
 vec3 lightDir = normalize(sunPosition);
 
@@ -76,7 +79,12 @@ float[LAYER_COUNT] layerWeights(vec3 geometryNormal) {
     float ground = 1.0 - rock - scree;
     float grass = grassAmount(slope, noise);
 
-    return float[](ground * grass, ground * (1.0 - grass), scree, rock);
+    // Along the water, gravel with patches of bare rock takes over from the soil.
+    float shore = shoreAmount(teWorldPos.xz, teSmoothPos.y - seaLevel);
+    float outcrop = smoothstep(0.55, 0.75, valueNoise(teWorldPos.xz / 18.0));
+    float soil = ground * (1.0 - shore);
+    return float[](soil * grass, soil * (1.0 - grass), scree + ground * shore * (1.0 - outcrop),
+                   rock + ground * shore * outcrop);
 }
 
 // Samples a layer with its tiles enlarged `octave` times over, doubling each time.
@@ -117,12 +125,31 @@ vec3 getAlbedoColor(vec2 worldUV, vec3 geometryNormal, out vec3 mapNormal,
         vec3 fineNormal = sampleAtOctave(textureNormalArray, layer, uv, dx, dy, octaveFloor);
         vec3 coarseNormal =
             sampleAtOctave(textureNormalArray, layer, uv, dx, dy, octaveFloor + 1.0);
-        mapNormal += weight * (mix(fineNormal, coarseNormal, octaveBlend) * 2.0 - 1.0);
+        vec3 normal = mix(fineNormal, coarseNormal, octaveBlend) * 2.0 - 1.0;
+        // The smallest mip is the map's average, which should be straight up but leans in ours.
+        normal.xy -= textureLod(textureNormalArray, vec3(0.5, 0.5, layer), 16.0).xy * 2.0 - 1.0;
+        // Averaging two octaves cancels some of the bumps, so scale them back up.
+        normal.xy *= layerBumpStrength[layer] / length(vec2(octaveBlend, 1.0 - octaveBlend));
+        mapNormal += weight * normalize(normal);
         roughness += weight * layerRoughness[layer];
     }
     mapNormal = normalize(mapNormal);
 
     return albedo * broadBrightness(teWorldPos.xz);
+}
+
+// Stands in for the texture that grass blades give nearby; returns a brightness multiplier.
+float distantMottle(vec2 worldXZ, float footprint) {
+    const float cellSizes[3] = float[](2.5, 8.0, 27.0);
+    const float strengths[3] = float[](0.3, 0.25, 0.2);
+    float mottle = 1.0;
+    for (int i = 0; i < 3; ++i) {
+        // Drop patches too small for the pixel, which would shimmer.
+        float visible = 1.0 - smoothstep(0.35, 0.8, footprint / cellSizes[i]);
+        vec2 p = worldXZ / cellSizes[i] + float(i) * vec2(17.3, 41.7);
+        mottle += strengths[i] * visible * (valueNoise(p) - 0.5);
+    }
+    return mottle;
 }
 
 // Debug: bypasses all lighting/texture blending and outputs raw slope as grayscale (0 = flat,
@@ -133,27 +160,6 @@ const bool DEBUG_SHOW_SLOPE = false;
 // isolates whether the near/far distance blend is going black at distance, independent of
 // lighting, shadow cascades, or SSAO. Flip to false and relaunch to go back to normal shading.
 const bool DEBUG_SHOW_ALBEDO = false;
-
-// Steps toward the sun across the bumps, looking for one tall enough to block it.
-float bumpShadow(vec2 worldXZ, vec3 normal, float spacing) {
-    float flatLength = length(lightDir.xz);
-    if (flatLength < 1e-3) return 1.0;
-    vec2 direction = lightDir.xz / flatLength;
-    // How fast the ray to the sun climbs away from the terrain's own slope.
-    float climb = lightDir.y / flatLength + dot(normal.xz, direction) / normal.y;
-    if (climb <= 0.0) return 1.0;
-
-    const int STEPS = 8;
-    float reach = min(0.4 * DETAIL_HEIGHT / climb, 2.5);
-    float start = detailHeight(worldXZ, spacing);
-    float excess = 0.0;
-    for (int i = 1; i <= STEPS; i++) {
-        float along = reach * float(i) / float(STEPS);
-        float rise = detailHeight(worldXZ + direction * along, spacing) - start;
-        excess = max(excess, rise / along - climb);
-    }
-    return 1.0 - smoothstep(0.0, 0.25, excess);
-}
 
 void main() {
     vec2 tilingUV = teWorldPos.xz / chunkWorldSize;
@@ -184,11 +190,19 @@ void main() {
         return;
     }
 
-    mapNormal = TBN * mapNormal;
-    vec3 blendedNormal = normalize(mix(mapNormal, geometryNormal, 0.2));
+    // Geometric mean of the pixel's two sides, since its long side alone blurs flat ground early.
+    vec2 xzdx = dFdx(teWorldPos.xz);
+    vec2 xzdy = dFdy(teWorldPos.xz);
+    float footprint = sqrt(length(xzdx) * length(xzdy));
+    float mottleAmount = smoothstep(40.0, 130.0, distance(viewPos, teWorldPos));
+    baseColor *= mix(1.0, distantMottle(teWorldPos.xz, footprint), mottleAmount);
+
+    // Stones are darker where the water wets them.
+    baseColor *= mix(0.55, 1.0, smoothstep(0.05, 0.6, teSmoothPos.y - seaLevel));
+
+    vec3 blendedNormal = normalize(TBN * mapNormal);
 
     // The mesh only holds the larger bumps; lighting them per pixel shows the rest.
-    float bumpShade = 1.0;
     float hollowShade = 1.0;
     float bumpAmount = 1.0 - smoothstep(100.0, 300.0, teViewSpaceDepth);
     if (bumpAmount > 0.0) {
@@ -199,19 +213,21 @@ void main() {
                              detailHeight(xz + vec2(0.0, spacing), spacing) - height) / spacing;
         gradient -= geometryNormal * dot(gradient, geometryNormal);
         blendedNormal = normalize(blendedNormal - bumpAmount * gradient);
-        bumpShade = mix(1.0, bumpShadow(xz, geometryNormal, spacing), bumpAmount);
         // Hollows see less of the sky than the tops of bumps do.
         hollowShade = mix(1.0, mix(0.6, 1.0, smoothstep(-0.16, 0.07, height / DETAIL_HEIGHT)), bumpAmount);
     }
 
     vec3 viewDir = normalize(viewPos - teWorldPos);
     float ssao = texture(ssaoBlurTexture, screenUV).r;
-    float shadow = sunVisibility(teSmoothPos, geometryNormal, lightDir, teViewSpaceDepth) * bumpShade;
+    float shadow = sunVisibility(teSmoothPos, geometryNormal, lightDir, teViewSpaceDepth);
 
     Surface surface = makeSurface(blendedNormal, baseColor, roughness, 0.0);
+    // Less sheen, more so far off, where it washed out the texture.
+    surface.specularScale = mix(0.6, 0.15, smoothstep(60.0, 350.0, distance(viewPos, teWorldPos)));
     vec3 result = sunLight(surface, viewDir, lightDir, lightColor) * shadow +
                   skyLight(surface, viewDir) * ambientStrength * ssao *
-                      skyAccess(baked.z) * hollowShade;
+                      skyAccess(baked.z) * hollowShade +
+                  spotLightsTotal(surface, teWorldPos, viewDir, teSmoothPos, geometryNormal);
 
     FragColor = vec4(result, 1.0);
 }

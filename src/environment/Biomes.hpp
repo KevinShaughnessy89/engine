@@ -20,3 +20,5 @@ struct Biome {
 // Defined in Biomes.cpp -- kept out of the header so tuning these values only recompiles that one
 // TU instead of everything that includes Biomes.hpp.
 extern std::vector<Biome> biomes;
+// Placed by getHeightAt() instead of picked by climate, so it stays out of the list above.
+extern Biome lakeBiome;

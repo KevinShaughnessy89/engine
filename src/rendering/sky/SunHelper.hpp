@@ -45,23 +45,15 @@ class SunHelper {
     }
 
     static void calculateSunColor(glm::vec3& color, float elevation) {
-        // Change sun color based on elevation (height in sky)
-        if (elevation < -0.1f) {
-            // Sun is below horizon - no contribution
-            color = glm::vec3(0.0f);
-            return;
-        } else if (elevation < 0.1f) {
-            // Sunset/sunrise colors
-            float t = (elevation + 0.1f) / 0.2f;                  // 0 to 1
-            glm::vec3 sunsetColor = glm::vec3(1.0f, 0.4f, 0.1f);  // Orange
-            glm::vec3 dayColor = glm::vec3(1.0f, 0.95f, 0.8f);    // Warm white
-            color = glm::mix(sunsetColor, dayColor, t);
-            return;
-        } else {
-            // Daytime - warm white
-            color = glm::vec3(1.0f, 0.95f, 0.8f);
-            return;
-        }
+        static const glm::vec3 horizonColor(1.0f, 0.32f, 0.08f);
+        static const glm::vec3 goldenColor(1.0f, 0.62f, 0.32f);
+        static const glm::vec3 dayColor(1.0f, 0.95f, 0.8f);
+
+        // Low sun crosses more air and reddens; fades out below the horizon instead of popping.
+        glm::vec3 hue =
+            glm::mix(horizonColor, goldenColor, glm::smoothstep(-0.02f, 0.1f, elevation));
+        hue = glm::mix(hue, dayColor, glm::smoothstep(0.1f, 0.3f, elevation));
+        color = hue * glm::smoothstep(-0.1f, 0.02f, elevation);
     }
 
     static void calculateAmbientStrength(float& ambientStrength, float elevation) {
@@ -75,70 +67,30 @@ class SunHelper {
 
     static void calculateSkyColors(glm::vec3& top, glm::vec3& horizon, glm::vec3& bottom,
                                    glm::vec3& average, const glm::vec3& sunPosition) {
-        glm::vec3 direction = glm::normalize(sunPosition);
-        // The thresholds below were tuned for a sun that peaks at 45 degrees instead of 33.
-        float sunAngle = glm::degrees(asin(direction.y)) * (45.0f / 33.0f);
+        struct SkyKey {
+            float altitude;  // sun altitude in degrees
+            glm::vec3 top, horizon, bottom;
+        };
+        // Kept cool and muted: sky.frag adds the warm sunrise/sunset glow on the sun's side only.
+        static const SkyKey keys[] = {
+            {-18.0f, {0.005f, 0.005f, 0.015f}, {0.015f, 0.015f, 0.04f}, {0.0f, 0.0f, 0.02f}},
+            {-10.0f, {0.012f, 0.018f, 0.05f}, {0.035f, 0.04f, 0.085f}, {0.01f, 0.012f, 0.035f}},
+            {-4.0f, {0.035f, 0.065f, 0.16f}, {0.16f, 0.15f, 0.24f}, {0.05f, 0.06f, 0.11f}},
+            {0.0f, {0.08f, 0.15f, 0.34f}, {0.4f, 0.37f, 0.42f}, {0.15f, 0.17f, 0.24f}},
+            {6.0f, {0.13f, 0.3f, 0.62f}, {0.62f, 0.64f, 0.7f}, {0.32f, 0.42f, 0.55f}},
+            {15.0f, {0.15f, 0.42f, 0.85f}, {0.56f, 0.73f, 0.92f}, {0.39f, 0.62f, 0.86f}},
+            {22.0f, {0.15f, 0.45f, 0.9f}, {0.55f, 0.75f, 0.95f}, {0.4f, 0.65f, 0.9f}},
+        };
+        constexpr int keyCount = static_cast<int>(std::size(keys));
 
-        if (sunAngle < -5.f) {
-            // Deep night
-            top = glm::vec3(0.005f, 0.005f, 0.015f);     // Almost black
-            horizon = glm::vec3(0.015f, 0.015f, 0.04f);  // Dim glow
-            bottom = glm::vec3(0.0f, 0.0f, 0.02f);       // Faint blue-black
+        float altitude = glm::degrees(std::asin(glm::normalize(sunPosition).y));
+        int i = 0;
+        while (i < keyCount - 2 && altitude > keys[i + 1].altitude) i++;
+        float t = glm::smoothstep(keys[i].altitude, keys[i + 1].altitude, altitude);
 
-        } else if (sunAngle < 0.f) {
-            // Astronomical dawn/dusk
-            float t = (sunAngle + 5.f) / 5.f;
-
-            glm::vec3 nightTop = glm::vec3(0.005f, 0.005f, 0.015f);
-            glm::vec3 nightHorizon = glm::vec3(0.015f, 0.015f, 0.04f);
-            glm::vec3 nightBottom = glm::vec3(0.0f, 0.0f, 0.02f);
-
-            glm::vec3 violetTop = glm::vec3(0.1f, 0.05f, 0.2f);
-            glm::vec3 violetHorizon = glm::vec3(0.2f, 0.1f, 0.3f);
-            glm::vec3 violetBottom = glm::vec3(0.1f, 0.0f, 0.15f);
-
-            top = glm::mix(nightTop, violetTop, t);
-            horizon = glm::mix(nightHorizon, violetHorizon, t);
-            bottom = glm::mix(nightBottom, violetBottom, t);
-
-        } else if (sunAngle < 15.f) {
-            // Phase 1: Violet â†’ Fiery glow (0Â° to 15Â°)
-            float t = sunAngle / 15.f;
-
-            glm::vec3 violetTop = glm::vec3(0.1f, 0.05f, 0.2f);
-            glm::vec3 violetHorizon = glm::vec3(0.2f, 0.1f, 0.3f);
-            glm::vec3 violetBottom = glm::vec3(0.1f, 0.0f, 0.15f);
-
-            glm::vec3 fireTop = glm::vec3(0.8f, 0.3f, 0.1f);
-            glm::vec3 fireHorizon = glm::vec3(1.0f, 0.5f, 0.1f);
-            glm::vec3 fireBottom = glm::vec3(0.6f, 0.2f, 0.1f);
-
-            top = glm::mix(violetTop, fireTop, t);
-            horizon = glm::mix(violetHorizon, fireHorizon, t);
-            bottom = glm::mix(violetBottom, fireBottom, t);
-
-        } else if (sunAngle < 30.f) {
-            // Phase 2: Fiery glow â†’ Pale morning sky (15Â° to 30Â°)
-            float t = (sunAngle - 15.f) / 15.f;
-
-            glm::vec3 fireTop = glm::vec3(0.8f, 0.3f, 0.1f);
-            glm::vec3 fireHorizon = glm::vec3(1.0f, 0.5f, 0.1f);
-            glm::vec3 fireBottom = glm::vec3(0.6f, 0.2f, 0.1f);
-
-            glm::vec3 morningTop = glm::vec3(0.4f, 0.65f, 1.0f);
-            glm::vec3 morningHorizon = glm::vec3(0.85f, 0.9f, 1.0f);
-            glm::vec3 morningBottom = glm::vec3(0.7f, 0.85f, 0.95f);
-
-            top = glm::mix(fireTop, morningTop, t);
-            horizon = glm::mix(fireHorizon, morningHorizon, t);
-            bottom = glm::mix(fireBottom, morningBottom, t);
-        } else {
-            // Bright clear day
-            top = glm::vec3(0.15f, 0.45f, 0.9f);       // Deep, saturated blue
-            horizon = glm::vec3(0.55f, 0.75f, 0.95f);  // Blue-tinted (was near-white)
-            bottom = glm::vec3(0.4f, 0.65f, 0.9f);     // Blue haze (was near-white)
-        }
-
+        top = glm::mix(keys[i].top, keys[i + 1].top, t);
+        horizon = glm::mix(keys[i].horizon, keys[i + 1].horizon, t);
+        bottom = glm::mix(keys[i].bottom, keys[i + 1].bottom, t);
         average = (top + horizon + bottom) / 3.0f;
     }
 

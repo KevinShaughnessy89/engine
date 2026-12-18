@@ -63,8 +63,20 @@ inline float temperatureFrequency = 0.00025f;
 inline float biomeSigma = 0.35f;
 // Mountain range layer: climate positions where it starts and completes, and its ground lift in m.
 // Height of the sea surface in metres.
-inline float seaLevel = -20.0f;
+inline float seaLevel = 0.0f;
+// Placed lakes: one roll per cell of lakeSpacing metres; size, depth and shore width in metres.
+inline float lakeSpacing = 8000.0f;
+inline float lakeChance = 0.35f;
+inline float lakeSize = 3000.0f;
+inline float lakeDepth = 30.0f;
+inline float lakeShoreWidth = 1200.0f;
+inline int lakeSeed = 1;
 inline bool showWater = true;
+inline float waveHeight = 1.2f;    // metres, shared between six swells
+inline float waveChop = 0.8f;      // how sharply the swell crests pinch
+inline float waterClarity = 14.0f; // metres of water you can see through
+inline float foamAmount = 0.8f;
+inline bool waterReflections = true;
 
 inline float foothillStart = -0.05f;
 inline float fullMountains = 0.5f;

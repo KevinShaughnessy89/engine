@@ -45,12 +45,16 @@ void KinematicController::updateBody(entt::entity entity, double deltaTime) {
     body.deltaPos += glm::vec3(R * glm::vec4(skeleton.pendingRootMotion, 0.0f));
     skeleton.pendingRootMotion = glm::vec3(0.0f);
 
+    const bool wasStanding = body.isGrounded;
+
     if (!body.isGrounded) {
+        body.landingCarryRemaining = 0.0f;
         body.wasGrounded = false;
-        body.verticalVelocity += CameraConstants::gravity * (deltaTime / 10);
-        body.verticalVelocity =
-            std::clamp(body.verticalVelocity, CameraConstants::terminalVelocity, 0.0f);
-        body.targetPosition.y = body.position.y + body.verticalVelocity * (deltaTime / 10);
+        body.verticalVelocity += CameraConstants::gravity * deltaTime;
+        body.verticalVelocity = std::max(body.verticalVelocity, CameraConstants::terminalVelocity);
+        body.targetPosition = body.position + glm::vec3(body.airVelocity.x,
+                                                         body.verticalVelocity,
+                                                         body.airVelocity.z) * float(deltaTime);
     }
 
     if (body.isGrounded && body.wasGrounded) {
@@ -59,8 +63,19 @@ void KinematicController::updateBody(entt::entity entity, double deltaTime) {
 
     if (body.isGrounded && !body.wasGrounded) {
         body.verticalVelocity = 0.0f;
+        body.landingVelocity = body.airVelocity;
+        body.landingCarryRemaining = KinematicBody::landingCarrySeconds;
+        body.airVelocity = glm::vec3(0.0f);
         body.targetPosition = body.position;
         body.wasGrounded = true;
+    }
+
+    // Keeps the jump's momentum through the landing, so the run clip's root motion fading in
+    // doesn't leave a gap where the body barely moves.
+    if (body.isGrounded && body.landingCarryRemaining > 0.0f) {
+        float fade = body.landingCarryRemaining / KinematicBody::landingCarrySeconds;
+        body.targetPosition += body.landingVelocity * fade * float(deltaTime);
+        body.landingCarryRemaining = std::max(0.0f, body.landingCarryRemaining - float(deltaTime));
     }
 
     // Moving only sideways, and only as far as the overlap, makes the character slide around a
@@ -98,6 +113,10 @@ void KinematicController::updateBody(entt::entity entity, double deltaTime) {
     body.position = resolvedConstraint.position;
 
     body.velocity = (body.position - body.previousPosition) / float(deltaTime);
+    // Walking off an edge keeps the walking speed through the fall.
+    if (wasStanding && !body.isGrounded) {
+        body.airVelocity = glm::vec3(body.velocity.x, 0.0f, body.velocity.z);
+    }
     if (cameraState.cameraMode != CameraMode::FREE) {
         body.orientation =
             glm::quatLookAt(glm::normalize(glm::vec3(view.forward.x, 0.0f, view.forward.z)),

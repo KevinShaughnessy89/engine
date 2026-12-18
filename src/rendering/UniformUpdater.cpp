@@ -88,6 +88,10 @@ void updateUniforms(ShaderProgram* shader, entt::entity entity) {
             updateUniform(UniformData(UniformName::ScreenHeight, DisplayState::screenHeight),
                           shader);
         }
+        if (name == toCString(UniformName::Time)) {
+            updateUniform(UniformData(UniformName::Time, static_cast<float>(glfwGetTime())),
+                          shader);
+        }
         if (name == toCString(UniformName::SunPosition)) {
             updateUniform(UniformData(UniformName::SunPosition, sunState.position), shader);
         }

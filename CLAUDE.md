@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-A Windows-only C++23 real-time 3D engine/game built directly on OpenGL 4.2 core profile + GLFW, using EnTT for
+A Windows-only C++23 real-time 3D engine/game built directly on OpenGL 4.3 core profile + GLFW, using EnTT for
 its ECS. It is a single executable (`engine`/`engine.exe`), not a library.
 
 ## Build

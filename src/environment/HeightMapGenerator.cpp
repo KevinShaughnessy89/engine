@@ -92,6 +92,100 @@ static float summitRidges(float x, float z) {
     return total / maxValue;
 }
 
+// Where the climate sits between the lowland corner (0) and the mountain one (1).
+static float mountainRange(float moisture, float temperature) {
+    float highland = (temperature - moisture) * 0.70710678f;
+    float fullAt = std::max(DebugState::fullMountains, DebugState::foothillStart + 0.01f);
+    return glm::smoothstep(DebugState::foothillStart, fullAt, highland);
+}
+
+// Repeatable random number in [0, 1) for one property of one lake cell.
+static float cellRandom(int cellX, int cellZ, int property) {
+    uint32_t n = static_cast<uint32_t>(cellX) * 374761393u +
+                 static_cast<uint32_t>(cellZ) * 668265263u +
+                 static_cast<uint32_t>(property) * 2246822519u +
+                 static_cast<uint32_t>(DebugState::lakeSeed) * 3266489917u;
+    n = (n ^ (n >> 13)) * 1274126177u;
+    n ^= n >> 16;
+    return static_cast<float>(n >> 8) / 16777216.0f;
+}
+
+static float smoothUnion(float a, float b, float k) {
+    float t = std::max(k - std::abs(a - b), 0.0f) / k;
+    return std::min(a, b) - t * t * k * 0.25f;
+}
+
+// Signed distance in metres to the nearest placed lake's shore, negative over water.
+static float lakeShoreDistance(float x, float z) {
+    constexpr float none = 1.0e9f;
+    float spacing = DebugState::lakeSpacing;
+    float shore = std::min(DebugState::lakeShoreWidth, spacing * 0.4f);
+    // A lake and its shore must fit within one cell, so that checking the neighbours is enough.
+    float size = std::min(DebugState::lakeSize, (spacing - shore) / 1.2f);
+    float reach = 1.2f * size + shore;
+
+    // Bending the sample point turns smooth lobes into bays and headlands.
+    float broad = 1.0f / (0.6f * size), fine = 1.0f / (0.15f * size);
+    float px = x + PerlinNoise::perlin2D(x * broad + 41.3f, z * broad + 7.9f) * 0.15f * size +
+               PerlinNoise::perlin2D(x * fine + 3.1f, z * fine + 57.7f) * 0.04f * size;
+    float pz = z + PerlinNoise::perlin2D(x * broad + 83.6f, z * broad + 29.2f) * 0.15f * size +
+               PerlinNoise::perlin2D(x * fine + 66.4f, z * fine + 11.5f) * 0.04f * size;
+
+    int homeX = static_cast<int>(std::floor(px / spacing));
+    int homeZ = static_cast<int>(std::floor(pz / spacing));
+    float nearest = none;
+    for (int cellX = homeX - 1; cellX <= homeX + 1; cellX++) {
+        for (int cellZ = homeZ - 1; cellZ <= homeZ + 1; cellZ++) {
+            if (cellRandom(cellX, cellZ, 0) >= DebugState::lakeChance) continue;
+
+            float centreX = (cellX + cellRandom(cellX, cellZ, 1)) * spacing;
+            float centreZ = (cellZ + cellRandom(cellX, cellZ, 2)) * spacing;
+            float dx = px - centreX, dz = pz - centreZ;
+            if (dx * dx + dz * dz > reach * reach) continue;
+
+            // No lakes in the middle of a mountain range.
+            float moisture = pseudoNoise(centreX, centreZ, DebugState::moistureFrequency);
+            float temperature = pseudoNoise(centreX, centreZ, DebugState::temperatureFrequency);
+            if (mountainRange(moisture, temperature) > 0.6f) continue;
+
+            float radius = size * (0.3f + 0.4f * cellRandom(cellX, cellZ, 3));
+            float stretch = std::sqrt(1.0f + 1.2f * cellRandom(cellX, cellZ, 4));
+            float angle = 6.2831853f * cellRandom(cellX, cellZ, 5);
+            float u = dx * std::cos(angle) + dz * std::sin(angle);
+            float v = dz * std::cos(angle) - dx * std::sin(angle);
+            float longAxis = radius * stretch, shortAxis = radius / stretch;
+            float lake = (std::hypot(u / longAxis, v / shortAxis) - 1.0f) * shortAxis;
+
+            // Two smaller lobes, one towards each end, break up the ellipse.
+            for (int lobe = 0; lobe < 2; lobe++) {
+                int property = 6 + lobe * 3;
+                float along = (lobe == 0 ? 1.0f : -1.0f) * longAxis *
+                              (0.4f + 0.4f * cellRandom(cellX, cellZ, property));
+                float across = radius * (cellRandom(cellX, cellZ, property + 1) - 0.5f) * 1.4f;
+                float lobeRadius = radius * (0.3f + 0.3f * cellRandom(cellX, cellZ, property + 2));
+                float circle = std::hypot(u - along, v - across) - lobeRadius;
+                lake = smoothUnion(lake, circle, 0.25f * radius);
+            }
+            nearest = std::min(nearest, lake);
+        }
+    }
+    return nearest;
+}
+
+// Keeps ordinary ground clear of the water, slopes it down to each shore and digs the bed.
+static float shapeLakes(float h, float shoreDistance, float lakeWeight) {
+    constexpr float rounding = 40.0f;  // metres over which low ground levels off above the water
+    constexpr float bedSlope = 400.0f;  // metres from the shore to full depth
+    float above = h - DebugState::seaLevel;
+    above = 5.0f + 0.5f * (above + std::sqrt(above * above + rounding * rounding));
+
+    if (shoreDistance > 0.0f)
+        return DebugState::seaLevel + glm::mix(above, 0.02f * shoreDistance, lakeWeight);
+
+    float t = std::min(-shoreDistance / bedSlope, 1.0f);
+    return DebugState::seaLevel - DebugState::lakeDepth * t * (2.0f - t);
+}
+
 float getHeightAt(float worldX, float worldZ) {
     float moisture = pseudoNoise(worldX, worldZ, DebugState::moistureFrequency);
     float temperature = pseudoNoise(worldX, worldZ, DebugState::temperatureFrequency);
@@ -121,6 +215,14 @@ float getHeightAt(float worldX, float worldZ) {
         finalPersistence += weights[i] * biomes[i].persistence;
         finalOctaves += weights[i] * biomes[i].octaves;
     }
+
+    // Lakes are placed rather than picked by climate, so their biome overrides the blend.
+    float shoreDistance = lakeShoreDistance(worldX, worldZ);
+    float shoreWidth = std::min(DebugState::lakeShoreWidth, DebugState::lakeSpacing * 0.4f);
+    float lakeWeight = 1.0f - glm::smoothstep(0.0f, shoreWidth, shoreDistance);
+    finalMacroAmplitude = glm::mix(finalMacroAmplitude, lakeBiome.macroAmplitude, lakeWeight);
+    finalPersistence = glm::mix(finalPersistence, lakeBiome.persistence, lakeWeight);
+    finalOctaves = glm::mix(finalOctaves, static_cast<float>(lakeBiome.octaves), lakeWeight);
 
     float warpX = worldX + generateOctaveNoise(worldX, worldZ, 2, DebugState::warpFrequency, 0.5f,
                                                2.0f, 1.0f, &PerlinNoise::perlin2D) *
@@ -168,9 +270,7 @@ float getHeightAt(float worldX, float worldZ) {
     float rise = 0.5f * (relief + std::sqrt(relief * relief + corner * corner));
     float lowAmplitude = std::min(finalMacroAmplitude, DebugState::biomeAmplitudeSplit);
     // Range layer: how far into the dry, hot climate corner where the mountain biomes sit.
-    float highland = (temperature - moisture) * 0.70710678f;
-    float fullAt = std::max(DebugState::fullMountains, DebugState::foothillStart + 0.01f);
-    float range = glm::smoothstep(DebugState::foothillStart, fullAt, highland);
+    float range = mountainRange(moisture, temperature) * (1.0f - lakeWeight);
     float mountainAmplitude = (finalMacroAmplitude - lowAmplitude) * range;
     float h = (relief * lowAmplitude + rise * mountainAmplitude) * DebugState::debugAmplitudeScale;
     // The ground climbs ahead of the mountains, so a range starts with foothills.
@@ -188,6 +288,8 @@ float getHeightAt(float worldX, float worldZ) {
                                           rise);
     if (summit > 0.0f)
         h += summit * DebugState::summitRidgeHeight * (summitRidges(warpX, warpZ) - 0.5f);
+
+    h = shapeLakes(h, shoreDistance, lakeWeight);
 
     if (h < EnvironmentState::globalMinHeight) EnvironmentState::globalMinHeight = h;
     if (h > EnvironmentState::globalMaxHeight) EnvironmentState::globalMaxHeight = h;

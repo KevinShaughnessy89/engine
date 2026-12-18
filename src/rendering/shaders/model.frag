@@ -90,7 +90,8 @@ void main() {
     float shadow = sunVisibility(FragPos, N, lightDir, viewDepth);
 
     vec3 result = sunLight(surface, viewDir, lightDir, lightColor) * shadow +
-                  skyLight(surface, viewDir) * ambientStrength * ssao;
+                  skyLight(surface, viewDir) * ambientStrength * ssao +
+                  spotLightsTotal(surface, FragPos, viewDir, FragPos, N);
     if (useEmissiveMap) result += texture(textureEmissive, TexCoords).rgb;
 
     FragColor = vec4(result, texColor.a);

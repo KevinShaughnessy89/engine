@@ -9,15 +9,31 @@
 #include "environment/TriangleManager.hpp"
 #include "rendering/CameraConstants.hpp"
 
+namespace {
+// How far below the feet the ground can drop and still count as under them, plus this much more
+// per metre walked sideways, so a slope up to about 72 degrees keeps the feet on it.
+constexpr float groundSnapDistance = 0.1f;
+constexpr float maxWalkableSlope = 3.0f;
+}  // namespace
+
 ResolvedConstraint KinematicResolver::fromHeightMap(glm::vec3 position, const KinematicBody& body,
                                                     double deltaTime) {
     float height;
-    if (Chunks.sampleBakedHeight(position.x, position.z, height)) {
-        glm::vec3 finalPosition = position;
-        finalPosition.y = height;
-        return ResolvedConstraint{finalPosition, true};
+    if (!Chunks.sampleBakedHeight(position.x, position.z, height)) {
+        return ResolvedConstraint{position, false};
     }
-    // }
+
+    glm::vec3 onGround(position.x, height, position.z);
+    // At or below the surface: landed, or walking uphill.
+    if (position.y <= height) return ResolvedConstraint{onGround, true};
+
+    // Above it, only a body that was standing stays stuck to the ground; one that jumped or fell
+    // has left it.
+    if (body.isGrounded) {
+        glm::vec2 stepped(position.x - body.position.x, position.z - body.position.z);
+        float allowedDrop = groundSnapDistance + glm::length(stepped) * maxWalkableSlope;
+        if (position.y - height <= allowedDrop) return ResolvedConstraint{onGround, true};
+    }
     return ResolvedConstraint{position, false};
 }
 

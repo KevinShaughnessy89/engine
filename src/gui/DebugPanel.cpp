@@ -258,8 +258,6 @@ void DebugPanel::renderDebugPanel() {
                 DebugState::sunManualOverride = false;
                 sunStateCached = false;
             }
-            ImGui::SameLine();
-            ImGui::Text("Time of day: %.1f h", SunHelper::timeOfDay * 24.0f);
 
             if (!DebugState::sunMoving && !sunStateCached) {
                 cachedSunState = sun;
@@ -267,6 +265,17 @@ void DebugPanel::renderDebugPanel() {
                 // Freeze SunHelper::updateSunState() from here on, so it stops recomputing sun
                 // every frame and both these edits and cachedSunState's baseline actually hold.
                 DebugState::sunManualOverride = true;
+            }
+
+            float hours = SunHelper::timeOfDay * 24.0f;
+            if (ImGui::SliderFloat("Time of day (h)", &hours, 0.0f, 24.0f, "%.1f")) {
+                SunHelper::timeOfDay = std::min(hours / 24.0f, 0.9999f);
+                if (!DebugState::sunMoving) {
+                    // The frozen sun isn't recomputed each frame, so move it now, and make Revert
+                    // return to this time instead of the one before the drag.
+                    SunHelper::updateSunState(sun);
+                    cachedSunState = sun;
+                }
             }
 
             // While the sun moves these are recalculated every frame, so only show them.
@@ -361,6 +370,11 @@ void DebugPanel::renderDebugPanel() {
                     }
 
                     ImGui::Checkbox("Water", &DebugState::showWater);
+                    ImGui::SliderFloat("Wave Height", &DebugState::waveHeight, 0.0f, 6.0f, "%.1f m");
+                    ImGui::SliderFloat("Wave Chop", &DebugState::waveChop, 0.0f, 1.5f, "%.2f");
+                    ImGui::SliderFloat("Water Clarity", &DebugState::waterClarity, 1.0f, 60.0f, "%.0f m");
+                    ImGui::SliderFloat("Foam", &DebugState::foamAmount, 0.0f, 2.0f, "%.2f");
+                    ImGui::Checkbox("Water Reflections", &DebugState::waterReflections);
                     ImGui::SliderFloat("Sea Level", &DebugState::seaLevel, -500.0f, 500.0f, "%.0f m",
                                        ImGuiSliderFlags_AlwaysClamp);
                     ImGui::SliderFloat("LOD 1 Distance", &TerrainConfig::lod1Distance, 0.0f,
@@ -453,6 +467,25 @@ void DebugPanel::renderDebugPanel() {
                                       &DebugState::mountainMicroRidgeStrength, 0.0f, 0.0f, "%.2f");
                     describe("Ridge height, as a fraction of biome amplitude x scale.");
 
+                    ImGui::SeparatorText("Lakes");
+                    ImGui::SliderFloat("Lake Spacing", &DebugState::lakeSpacing, 3000.0f, 20000.0f,
+                                       "%.0f m", ImGuiSliderFlags_AlwaysClamp);
+                    describe("Size of the cells that each may hold one lake.");
+                    ImGui::SliderFloat("Lake Chance", &DebugState::lakeChance, 0.0f, 1.0f, "%.2f",
+                                       ImGuiSliderFlags_AlwaysClamp);
+                    describe("Share of cells that get a lake. Mountain cells get fewer.");
+                    ImGui::SliderFloat("Lake Size", &DebugState::lakeSize, 500.0f, 10000.0f,
+                                       "%.0f m", ImGuiSliderFlags_AlwaysClamp);
+                    describe("Typical width. Capped so a lake and its shore fit in one cell.");
+                    ImGui::SliderFloat("Lake Depth", &DebugState::lakeDepth, 5.0f, 80.0f,
+                                       "%.0f m", ImGuiSliderFlags_AlwaysClamp);
+                    describe("Depth of the bed below sea level.");
+                    ImGui::SliderFloat("Shore Width", &DebugState::lakeShoreWidth, 200.0f, 3000.0f,
+                                       "%.0f m", ImGuiSliderFlags_AlwaysClamp);
+                    describe("How far out the land starts sloping down to the water.");
+                    ImGui::InputInt("Lake Seed", &DebugState::lakeSeed);
+                    describe("Reshuffles where lakes are and what shape they take.");
+
                     ImGui::SeparatorText("Summit Ridges");
                     ImGui::SliderFloat("Ridge Spacing", &DebugState::summitRidgeSpacing, 800.0f, 6000.0f,
                                        "%.0f m", ImGuiSliderFlags_AlwaysClamp);
@@ -506,7 +539,8 @@ void DebugPanel::renderDebugPanel() {
                            body.position.y, body.position.z);
                 // Also scales AnimationState::playbackSpeed for the Walk clip -- see
                 // CharacterController::update.
-                ImGui::DragFloat("Character Speed", &body.speed, 10.0f, 0.0f, 8000.0f);
+                ImGui::InputFloat("Character Speed", &body.speed, 0.0f, 0.0f, "%.0f");
+                body.speed = std::max(body.speed, 0.0f);  // negative breaks clip wrapping
             }
 
             ImGui::Spacing();
@@ -584,6 +618,11 @@ void DebugPanel::renderDebugPanel() {
                 "Shadow depth map  (shadowMapFBO / shadowTextureArray, last cascade layer bound)",
                 ShadowState::shadowMapFBO, GL_NONE, ShadowState::shadowMapSize,
                 ShadowState::shadowMapSize, /*readDepth=*/true);
+
+            debugFramebufferRow(
+                "Spot shadow depth map  (spotShadowFBO, last light's layer bound)",
+                ShadowState::spotShadowFBO, GL_NONE, ShadowState::spotShadowMapSize,
+                ShadowState::spotShadowMapSize, /*readDepth=*/true);
 
             ImGui::EndTabItem();
         }

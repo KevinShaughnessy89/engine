@@ -3,9 +3,14 @@ out vec4 FragColor;
 in vec2 TexCoords;
 
 uniform sampler2D sceneTex;
-uniform sampler2D bloomBlur;  // blurred sun mask
+uniform sampler2D bloomBlur;  // blurred bright light in rgb, blurred sun mask in alpha
 uniform vec3 sunGlowColor;
+uniform float bloomStrength;
 uniform float time;
+
+const int TONEMAP_ACES = 0;
+const int TONEMAP_PBR_NEUTRAL = 1;
+const int toneMapper = TONEMAP_PBR_NEUTRAL;
 
 float exposure = 1.5;
 float vignetteStrength = 0.5;
@@ -23,23 +28,54 @@ vec3 ACESFilm(vec3 x) {
     return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
 }
 
+// Khronos PBR Neutral: leaves colors below about 0.8 as they are, then rolls the top off toward
+// white, so base colors stay true instead of being tinted by the curve.
+vec3 PBRNeutral(vec3 color) {
+    const float startCompression = 0.8 - 0.04;
+    const float desaturation = 0.15;
+
+    float x = min(color.r, min(color.g, color.b));
+    float offset = x < 0.08 ? x - 6.25 * x * x : 0.04;
+    color -= offset;
+
+    float peak = max(color.r, max(color.g, color.b));
+    if (peak < startCompression) return color;
+
+    const float d = 1.0 - startCompression;
+    float newPeak = 1.0 - d * d / (peak + d - startCompression);
+    color *= newPeak / peak;
+
+    float g = 1.0 - 1.0 / (desaturation * (peak - newPeak) + 1.0);
+    return mix(color, newPeak * vec3(1.0), g);
+}
+
+vec3 toneMap(vec3 color) {
+    return toneMapper == TONEMAP_PBR_NEUTRAL ? PBRNeutral(color) : ACESFilm(color);
+}
+
+// Light that bleeds from bright surfaces, plus the sun's tinted glow.
+vec3 bloomAt(vec2 uv) {
+    vec4 bloom = texture(bloomBlur, uv);
+    return bloom.rgb * bloomStrength + bloom.a * sunGlowColor;
+}
+
 void main() {
     vec2 uv = TexCoords;
 
     // 1. Chromatic aberration - re-sample scene+bloom per channel at offset UVs
     vec3 hdrColor;
     hdrColor.r = texture(sceneTex, uv + vec2(aberrationAmount, 0.0)).r +
-                 texture(bloomBlur, uv + vec2(aberrationAmount, 0.0)).r * sunGlowColor.r;
-    hdrColor.g = texture(sceneTex, uv).g + texture(bloomBlur, uv).r * sunGlowColor.g;
+                 bloomAt(uv + vec2(aberrationAmount, 0.0)).r;
+    hdrColor.g = texture(sceneTex, uv).g + bloomAt(uv).g;
     hdrColor.b = texture(sceneTex, uv - vec2(aberrationAmount, 0.0)).b +
-                 texture(bloomBlur, uv - vec2(aberrationAmount, 0.0)).r * sunGlowColor.b;
+                 bloomAt(uv - vec2(aberrationAmount, 0.0)).b;
 
     // 2. Vignette - darken edges
     float vignette = 1.0 - dot(uv - 0.5, uv - 0.5) * vignetteStrength;
     hdrColor *= vignette;
 
     // 3. Tone map (HDR -> LDR)
-    vec3 color = ACESFilm(hdrColor * exposure);
+    vec3 color = toneMap(hdrColor * exposure);
 
     // // 4. Contrast + saturation - operates on the now-LDR color
     // color = mix(vec3(dot(color, vec3(0.299, 0.587, 0.114))), color, saturation);

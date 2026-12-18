@@ -35,6 +35,12 @@ float grassAmount(float slope, float noise) {
            (1.0 - smoothstep(GRASS_FADE_START, GRASS_FADE_END, slope));
 }
 
+// How much of the ground is bare stony shore; `height` is metres above the water.
+float shoreAmount(vec2 worldXZ, float height) {
+    float top = mix(0.3, 2.0, valueNoise(worldXZ / 60.0)) + 0.5 * (valueNoise(worldXZ / 9.0) - 0.5);
+    return 1.0 - smoothstep(top - 0.25, top + 0.25, height);
+}
+
 // Turns baked sky visibility into a multiplier for sky light. Squared to deepen the valleys: the
 // physical amount reads as too subtle.
 float skyAccess(float visibility) {

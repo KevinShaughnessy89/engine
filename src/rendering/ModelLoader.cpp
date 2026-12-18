@@ -9,6 +9,7 @@
 
 #include "character/AnimationModelLoader.hpp"
 #include "character/AnimationRenderer.hpp"
+#include "character/HeadLookCorrector.hpp"
 #include "character/IKFootCorrector.hpp"
 #include "character/PoseUtils.hpp"
 #include "components/rendering/FootIKRig.hpp"
@@ -441,6 +442,13 @@ void ModelLoader::processAnimations(const ModelData& data) {
                 clip.allowRootMotionX = true;
                 clip.allowRootMotionZ = false;
             }
+            // A jump's travel comes from the body's airborne velocity, so strip the clip's own
+            // root travel from the pose; the airborne body ignores what that adds up to.
+            if (clip.name.starts_with("Jump-")) {
+                clip.loops = false;
+                clip.allowRootMotionX = true;
+                clip.allowRootMotionZ = true;
+            }
             registryEntry.clips.push_back(clip);
             registryEntry.nameToID[clip.name] = static_cast<int>(registryEntry.clips.size() - 1);
         }
@@ -454,6 +462,9 @@ void ModelLoader::processAnimations(const ModelData& data) {
     if (auto rig = IKFootCorrector::buildFootIKRig(bones)) {
         Registry.emplace<FootIKRig>(data.entity, *rig);
         Registry.emplace<FootIKState>(data.entity);
+    }
+    if (auto look = HeadLookCorrector::buildHeadLook(bones)) {
+        Registry.emplace<HeadLook>(data.entity, *look);
     }
 }
 

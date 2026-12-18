@@ -27,6 +27,7 @@ class MovementController : public KeyObserver, public MouseObserver {
     void moveLeft(double deltaTime);
     void moveRight(double deltaTime);
     void toggleMovementState();
+    void jump();
     void cycleCameraMode();
     void setYaw(float radians);
     void setPitch(float radians);

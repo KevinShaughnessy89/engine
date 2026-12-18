@@ -1,5 +1,6 @@
 #pragma once
 #include "character/CharacterController.hpp"
+#include "character/Headlamp.hpp"
 #include "core/SystemKeyBinder.hpp"
 #include "entt-main/src/entt/entt.hpp"
 #include "rendering/KinematicController.hpp"
@@ -36,6 +37,7 @@ class Core {
     CharacterController characterController;
     MovementController movementController;
     SystemKeyBinder systemKeyBinder;
+    Headlamp headlamp;
 
     static TextureManager& Textures();
     static CollisionManager& Collision();

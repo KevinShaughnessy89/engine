@@ -31,4 +31,5 @@ struct AnimationClip {
     // cosmetic pose sway; see AnimationRenderer::advanceRootStream.
     bool allowRootMotionX = false;
     bool allowRootMotionZ = true;
+    bool loops = true;  // false holds the last frame, for one-shots like a jump
 };

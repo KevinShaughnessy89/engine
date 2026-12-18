@@ -13,8 +13,8 @@ uniform float screenHeight;
 uniform vec3 samples[32];
 uniform mat4 projection;
 
-const float radius = 0.05;
-const float bias = 0.30;
+const float radius = 1.0;
+const float bias = 0.05;
 const float aoStrength = 1.5;
 
 const int kernelSize = 32;
@@ -39,6 +39,8 @@ void main() {
     vec3 bitangent = cross(normal, tangent);
     mat3 TBN = mat3(tangent, bitangent, normal);
 
+    // The position buffer is 16-bit, so its depth gets coarser with distance.
+    float distanceBias = max(bias, -0.002 * fragPos.z);
     float occlusion = 0.0;
 
     for (int i = 0; i < kernelSize; ++i) {
@@ -54,7 +56,7 @@ void main() {
 
         float rangeCheck = smoothstep(0.0, 1.0, radius / abs(fragPos.z - sampleDepth));
 
-        occlusion += (sampleDepth >= samplePos.z + bias ? 1.0 : 0.0) * rangeCheck;
+        occlusion += (sampleDepth >= samplePos.z + distanceBias ? 1.0 : 0.0) * rangeCheck;
     }
 
     occlusion = 1.0 - (occlusion / float(kernelSize));

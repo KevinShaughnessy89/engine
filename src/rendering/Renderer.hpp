@@ -85,9 +85,12 @@ class Renderer {
     GLuint sceneFBO, sceneTex;
     GLuint boneSSBO;
     GLuint pingpongFBO[2], pingpongTex[2];
-    // Bloom is blurred at a fraction of the window size; only the sun emits it and it's soft anyway.
+    // Bloom is blurred at a fraction of the window size, since it's soft anyway.
     static constexpr int bloomDownscale = 4;
-    static constexpr int bloomBlurRounds = 3;
+    static constexpr int bloomBlurRounds = 10;
+    static constexpr float bloomThreshold = 1.5f;  // scene brightness where bloom starts
+    static constexpr float bloomKnee = 0.5f;       // how far below that it eases in
+    static constexpr float bloomStrength = 0.15f;  // how much of the blurred bright light is added
     int bloomWidth() const { return std::max(1, windowWidth / bloomDownscale); }
     int bloomHeight() const { return std::max(1, windowHeight / bloomDownscale); }
 

@@ -4,6 +4,7 @@
 #include "core/KeyObserver.hpp"
 #include "core/PrecompiledHeader.hpp"
 #include "gui/DebugPanel.hpp"
+#include "hud/HUD.hpp"
 #include "gui/MainMenu.hpp"
 
 class Core;
@@ -33,6 +34,7 @@ class Game : public KeyObserver {
     static bool showDebugPanel;
     MainMenu mainMenu;
     DebugPanel debugPanel;
+    HUD hud;
     // Static (Game is a singleton, one instance in main.cpp) so other systems -- e.g.
     // ChunkManager::regenerateTerrain(), which needs to pause these before tearing down data the
     // collision-thread callbacks read -- can reach them without threading a Game reference through.

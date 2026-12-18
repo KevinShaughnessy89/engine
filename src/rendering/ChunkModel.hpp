@@ -47,9 +47,10 @@ class ChunkModel {
     // bind against.
     // primitive: GL_PATCHES needs a tessellation shader bound; without one the terrain is silently
     // not drawn, so passes that don't tessellate must ask for GL_TRIANGLES.
+    // cullSphere (xyz center, w radius) skips chunks whose bounds don't touch it, for lights.
     void render(ShaderProgram* shader, GLuint firstFreeTextureId, bool ignoreCulling = false,
-                bool bindTextures = true,
-                GLenum primitive = GL_PATCHES);
+                bool bindTextures = true, GLenum primitive = GL_PATCHES,
+                std::optional<glm::vec4> cullSphere = std::nullopt);
     std::vector<ChunkSlot> slots;  // indexed by slot number
     std::vector<Texture*> textures;
     // Baked per-chunk heightmaps keyed by gridCoord: flat (triangleCount+3)^2 grid, GL row-major

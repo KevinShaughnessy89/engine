@@ -25,8 +25,15 @@ struct KinematicBody {
                                   // and reset by CharacterController::update
     MovementState movementState = MovementState::RUN;
 
-    float speed = 4000.0f;
-    float verticalVelocity = 0.0f;
+    float speed = 16000.0f / 3.0f;
+    float verticalVelocity = 0.0f;  // m/s, up is positive
+    // The sideways velocity carried through a jump or a fall; there's no steering in the air.
+    glm::vec3 airVelocity{0.0f};
+    // Sideways speed kept at landing, faded out while the landing clip's root motion fades in.
+    static constexpr float landingCarrySeconds = 0.12f;  // the jump clips' crossfade length
+    glm::vec3 landingVelocity{0.0f};
+    float landingCarryRemaining = 0.0f;
+    bool jumpRequested = false;  // set by MovementController, consumed by CharacterController
     bool isGrounded = false;
     bool wasGrounded = false;
     bool leftFootContact = false;

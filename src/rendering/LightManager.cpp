@@ -1,176 +1,111 @@
 #include "rendering/LightManager.hpp"
 
-#include "LightSource.hpp"
-#include "components/rendering/LightSourceState.hpp"
+#include "character/AnimationRenderer.hpp"
+#include "components/rendering/BoneAttachment.hpp"
+#include "components/rendering/SpotLightSource.hpp"
+#include "components/rendering/ViewState.hpp"
 #include "core/Core.hpp"
 #include "core/PrecompiledHeader.hpp"
-#include "rendering/LightSource.hpp"
+#include "rendering/CameraController.hpp"
 
-int LightManager::numDirLights = 0;
-int LightManager::numPointLights = 0;
-int LightManager::numSpotLights = 0;
+namespace {
+// std140 layout, mirrored by the SpotLight struct in pbr.glsl.
+struct GpuSpotLight {
+    glm::vec4 positionRange;    // xyz position, w range
+    glm::vec4 direction;        // xyz unit direction the light points, w shadow map layer or -1
+    glm::vec4 intensity;        // rgb color * intensity
+    glm::vec4 cone;             // cos(inner), cos(outer), 1 / (cos(inner) - cos(outer)), falloff
+};
 
-LightManager::LightManager() {
-}
+struct GpuSpotLightBlock {
+    int count = 0;
+    int padding[3] = {};
+    GpuSpotLight lights[LightManager::maxSpotLights];
+};
 
-void LightManager::addLightSource(entt::entity light) {
-    LightSourceState& lightState = Registry.get<LightSourceState>(light);
+static_assert(sizeof(GpuSpotLight) == 64);
+static_assert(sizeof(GpuSpotLightBlock) == 16 + 64 * LightManager::maxSpotLights);
+}  // namespace
 
-    if (lightState.type == LightType::DIRECTIONAL)
-        DirectionalStructRegistry.push_back(light);
-    else if (lightState.type == LightType::POINT)
-        PointStructRegistry.push_back(light);
-    else if (lightState.type == LightType::SPOT)
-        SpotStructRegistry.push_back(light);
-    LightSourceRegistry.push_back(light);
-    // else std::cout << "Failed to add light source object." << std::endl;
-    // std::cout << "end of addLightSource() for " << light.UID << " position: " <<
-    // glm::to_string(light.position) << std::endl;
-}
-
-const int MAX_POINT_LIGHTS = 10;
-const int MAX_DIR_LIGHTS = 10;
-const int MAX_SPOT_LIGHTS = 10;
-
-void LightManager::initUBOs() {
-    numDirLights = DirectionalStructRegistry.size();
-    numPointLights = PointStructRegistry.size();
-    numSpotLights = SpotStructRegistry.size();
-
-    // Point Lights UBO
-    glGenBuffers(1, &pointLightUBO);
-    glBindBuffer(GL_UNIFORM_BUFFER, pointLightUBO);
-    size_t pointBufferSize = sizeof(int) + MAX_POINT_LIGHTS * sizeof(PointLight);
-    glBufferData(GL_UNIFORM_BUFFER, pointBufferSize, NULL, GL_DYNAMIC_DRAW);
-    glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(int), &numPointLights);
-    glBufferSubData(
-        GL_UNIFORM_BUFFER, sizeof(int),
-        std::min(MAX_POINT_LIGHTS, (int)PointStructRegistry.size()) * sizeof(PointLight),
-        PointStructRegistry.data());
-    glBindBufferBase(GL_UNIFORM_BUFFER, 0, pointLightUBO);
-
-    // Spot Lights UBO
+void LightManager::init() {
+    GpuSpotLightBlock empty;
     glGenBuffers(1, &spotLightUBO);
     glBindBuffer(GL_UNIFORM_BUFFER, spotLightUBO);
-    size_t spotBufferSize = sizeof(int) + MAX_SPOT_LIGHTS * sizeof(SpotLight);
-    glBufferData(GL_UNIFORM_BUFFER, spotBufferSize, NULL, GL_DYNAMIC_DRAW);
-    glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(int), &numSpotLights);
-    glBufferSubData(GL_UNIFORM_BUFFER, sizeof(int),
-                    std::min(MAX_SPOT_LIGHTS, (int)SpotStructRegistry.size()) * sizeof(SpotLight),
-                    SpotStructRegistry.data());
-    glBindBufferBase(GL_UNIFORM_BUFFER, 1, spotLightUBO);
-    // Directional Lights UBO
-    glGenBuffers(1, &directionalLightUBO);
-    glBindBuffer(GL_UNIFORM_BUFFER, directionalLightUBO);
-    size_t directionalBufferSize = sizeof(int) + MAX_DIR_LIGHTS * sizeof(DirectionalLight);
-    glBufferData(GL_UNIFORM_BUFFER, directionalBufferSize, NULL, GL_DYNAMIC_DRAW);
-    glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(int), &numDirLights);
-    glBufferSubData(
-        GL_UNIFORM_BUFFER, sizeof(int),
-        std::min(MAX_DIR_LIGHTS, (int)DirectionalStructRegistry.size()) * sizeof(DirectionalLight),
-        DirectionalStructRegistry.data());
-    glBindBufferBase(GL_UNIFORM_BUFFER, 2, directionalLightUBO);
-
-    // WprintUBOShaderData();
+    glBufferData(GL_UNIFORM_BUFFER, sizeof(empty), &empty, GL_DYNAMIC_DRAW);
+    glBindBufferBase(GL_UNIFORM_BUFFER, bindingPoint, spotLightUBO);
+    glBindBuffer(GL_UNIFORM_BUFFER, 0);
 }
 
-void LightManager::updateUBOs() {
-    // Update Point Lights
-    glBindBuffer(GL_UNIFORM_BUFFER, pointLightUBO);
-    numPointLights = std::min(MAX_POINT_LIGHTS, (int)PointStructRegistry.size());
-    glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(int), &numPointLights);
-    glBufferSubData(GL_UNIFORM_BUFFER, sizeof(int), numPointLights * sizeof(PointLight),
-                    PointStructRegistry.data());
+void LightManager::update() {
+    // Runs after the animation update, so a light on a bone matches the pose that gets drawn.
+    auto attached = Registry.view<SpotLightSource, BoneAttachment>();
+    for (auto [entity, light, attachment] : attached.each()) {
+        auto bone = AnimationRenderer::getBoneWorldTransform(attachment.owner, attachment.boneID);
+        if (!bone) continue;
+        light.position = glm::vec3(*bone * glm::vec4(attachment.localPosition, 1.0f));
+        light.direction = glm::normalize(glm::mat3(*bone) * attachment.localDirection);
+    }
 
-    // Update Spot Lights
+    struct Candidate {
+        float distanceSq;
+        entt::entity entity;
+        const SpotLightSource* light;
+        int shadowIndex = -1;
+    };
+    std::vector<Candidate> candidates;
+
+    const glm::vec3 eye = Registry.get<ViewState>(CameraController::activeCamera).position;
+    for (auto [entity, light] : Registry.view<SpotLightSource>().each()) {
+        if (!light.enabled) continue;
+        glm::vec3 offset = light.position - eye;
+        candidates.push_back({glm::dot(offset, offset), entity, &light});
+    }
+
+    // Past the cap, the lights nearest the camera win.
+    if (candidates.size() > maxSpotLights) {
+        std::partial_sort(candidates.begin(), candidates.begin() + maxSpotLights, candidates.end(),
+                          [](const Candidate& a, const Candidate& b) {
+                              return a.distanceSq < b.distanceSq;
+                          });
+        candidates.resize(maxSpotLights);
+    }
+
+    // Past the shadow cap, the casting lights nearest the camera win.
+    std::vector<Candidate*> casting;
+    for (Candidate& candidate : candidates) {
+        if (candidate.light->castsShadow) casting.push_back(&candidate);
+    }
+    std::sort(casting.begin(), casting.end(), [](const Candidate* a, const Candidate* b) {
+        return a->distanceSq < b->distanceSq;
+    });
+    if (casting.size() > SpotShadowData::maxShadows) casting.resize(SpotShadowData::maxShadows);
+
+    shadowCasterList.clear();
+    for (Candidate* candidate : casting) {
+        candidate->shadowIndex = static_cast<int>(shadowCasterList.size());
+        const SpotLightSource& light = *candidate->light;
+        // A light on a bone is part of that character, which would otherwise block its own beam.
+        const auto* attachment = Registry.try_get<BoneAttachment>(candidate->entity);
+        shadowCasterList.push_back({light.position, light.direction, light.outerAngle, light.range,
+                                    attachment ? attachment->owner : entt::null});
+    }
+
+    GpuSpotLightBlock block;
+    block.count = static_cast<int>(candidates.size());
+    for (int i = 0; i < block.count; i++) {
+        const SpotLightSource& light = *candidates[i].light;
+        block.lights[i].positionRange = glm::vec4(light.position, light.range);
+        block.lights[i].direction = glm::vec4(glm::normalize(light.direction),
+                                              static_cast<float>(candidates[i].shadowIndex));
+        block.lights[i].intensity = glm::vec4(light.color * light.intensity, 0.0f);
+        float cosInner = std::cos(light.innerAngle);
+        float cosOuter = std::cos(light.outerAngle);
+        block.lights[i].cone = glm::vec4(cosInner, cosOuter, 1.0f / std::max(cosInner - cosOuter, 1e-4f),
+                                         light.coneFalloff);
+    }
+
+    size_t usedBytes = offsetof(GpuSpotLightBlock, lights) + block.count * sizeof(GpuSpotLight);
     glBindBuffer(GL_UNIFORM_BUFFER, spotLightUBO);
-    numSpotLights = std::min(MAX_SPOT_LIGHTS, (int)SpotStructRegistry.size());
-    glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(int), &numSpotLights);
-    glBufferSubData(GL_UNIFORM_BUFFER, sizeof(int), numSpotLights * sizeof(SpotLight),
-                    SpotStructRegistry.data());
-
-    // Update Directional Lights
-    glBindBuffer(GL_UNIFORM_BUFFER, directionalLightUBO);
-    numDirLights = std::min(MAX_DIR_LIGHTS, (int)DirectionalStructRegistry.size());
-    glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(int), &numDirLights);
-    glBufferSubData(GL_UNIFORM_BUFFER, sizeof(int), numDirLights * sizeof(DirectionalLight),
-                    DirectionalStructRegistry.data());
-}
-
-void LightManager::printUBOShaderData() {
-    glBindBuffer(GL_UNIFORM_BUFFER, pointLightUBO);
-    PointLight* pointLightData = (PointLight*)glMapBuffer(GL_UNIFORM_BUFFER, GL_READ_ONLY);
-    if (pointLightData) {
-        for (int i = 0; i < numPointLights; ++i) {
-            std::cout << "Point Light " << i << std::endl;
-            std::cout << "Position: " << pointLightData[i].position.x << ", "
-                      << pointLightData[i].position.y << ", " << pointLightData[i].position.z
-                      << std::endl;
-            std::cout << "Constant: " << pointLightData[i].constant << std::endl;
-            std::cout << "Linear: " << pointLightData[i].linear << std::endl;
-            std::cout << "Quadratic: " << pointLightData[i].quadratic << std::endl;
-            std::cout << "Ambient: " << pointLightData[i].ambient.x << ", "
-                      << pointLightData[i].ambient.y << ", " << pointLightData[i].ambient.z
-                      << std::endl;
-            std::cout << "Diffuse: " << pointLightData[i].diffuse.x << ", "
-                      << pointLightData[i].diffuse.y << ", " << pointLightData[i].diffuse.z
-                      << std::endl;
-            std::cout << "Specular: " << pointLightData[i].specular.x << ", "
-                      << pointLightData[i].specular.y << ", " << pointLightData[i].specular.z
-                      << std::endl;
-        }
-        glUnmapBuffer(GL_UNIFORM_BUFFER);
-    }
-
-    glBindBuffer(GL_UNIFORM_BUFFER, spotLightUBO);
-    SpotLight* spotLightData = (SpotLight*)glMapBuffer(GL_UNIFORM_BUFFER, GL_READ_ONLY);
-    if (spotLightData) {
-        for (int i = 0; i < numSpotLights; ++i) {
-            std::cout << "Spot Light " << i << std::endl;
-            std::cout << "Position: " << spotLightData[i].position.x << ", "
-                      << spotLightData[i].position.y << ", " << spotLightData[i].position.z
-                      << std::endl;
-            std::cout << "Direction: " << spotLightData[i].direction.x << ", "
-                      << spotLightData[i].direction.y << ", " << spotLightData[i].direction.z
-                      << std::endl;
-            std::cout << "CutOff: " << spotLightData[i].cutOff << std::endl;
-            std::cout << "OuterCutOff: " << spotLightData[i].outerCutOff << std::endl;
-            std::cout << "Constant: " << spotLightData[i].constant << std::endl;
-            std::cout << "Linear: " << spotLightData[i].linear << std::endl;
-            std::cout << "Quadratic: " << spotLightData[i].quadratic << std::endl;
-            std::cout << "Ambient: " << spotLightData[i].ambient.x << ", "
-                      << spotLightData[i].ambient.y << ", " << spotLightData[i].ambient.z
-                      << std::endl;
-            std::cout << "Diffuse: " << spotLightData[i].diffuse.x << ", "
-                      << spotLightData[i].diffuse.y << ", " << spotLightData[i].diffuse.z
-                      << std::endl;
-            std::cout << "Specular: " << spotLightData[i].specular.x << ", "
-                      << spotLightData[i].specular.y << ", " << spotLightData[i].specular.z
-                      << std::endl;
-        }
-
-        glUnmapBuffer(GL_UNIFORM_BUFFER);
-    }
-
-    glBindBuffer(GL_UNIFORM_BUFFER, directionalLightUBO);
-    DirectionalLight* directionalLightData =
-        (DirectionalLight*)glMapBuffer(GL_UNIFORM_BUFFER, GL_READ_ONLY);
-    if (directionalLightData) {
-        for (int i = 0; i < numDirLights; ++i) {
-            std::cout << "Directional Light " << i << std::endl;
-            std::cout << "Direction: " << directionalLightData[i].direction.x << ", "
-                      << directionalLightData[i].direction.y << ", "
-                      << directionalLightData[i].direction.z << std::endl;
-            std::cout << "Ambient: " << directionalLightData[i].ambient.x << ", "
-                      << directionalLightData[i].ambient.y << ", "
-                      << directionalLightData[i].ambient.z << std::endl;
-            std::cout << "Diffuse: " << directionalLightData[i].diffuse.x << ", "
-                      << directionalLightData[i].diffuse.y << ", "
-                      << directionalLightData[i].diffuse.z << std::endl;
-            std::cout << "Specular: " << directionalLightData[i].specular.x << ", "
-                      << directionalLightData[i].specular.y << ", "
-                      << directionalLightData[i].specular.z << std::endl;
-        }
-        glUnmapBuffer(GL_UNIFORM_BUFFER);
-    }
+    glBufferSubData(GL_UNIFORM_BUFFER, 0, usedBytes, &block);
+    glBindBuffer(GL_UNIFORM_BUFFER, 0);
 }

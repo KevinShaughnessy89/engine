@@ -15,6 +15,7 @@
 #include "environment/TerrainConfig.hpp"
 #include "rendering/AssetFilePath.hpp"
 #include "rendering/CameraController.hpp"
+#include "rendering/DebugState.hpp"
 #include "rendering/DisplayManager.hpp"
 #include "rendering/GLState.hpp"
 #include "rendering/InstancedMeshVertex.hpp"
@@ -191,12 +192,14 @@ void TerrainAssetFactory::generateTreePlacements(
             // Trees run in post-processing with every chunk loaded, so the baked map is present.
             float height;
             if (!Chunks.sampleBakedHeight(x, z, height)) continue;
+            if (height < DebugState::seaLevel + 1.0f) continue;  // no trees in the water
             glm::vec3 normal = Chunks.sampleBakedNormal(x, z);
             if (glm::dot(normal, glm::vec3(0.f, 1.f, 0.f)) < maxSlope) {
                 continue;
             }
 
             const TreeSpecies& species = treeSpecies[pickSpecies(rng)];
+            entt::entity treeEntity = ModelRegistry.getEntity(species.modelName, species.modelIndex);
 
             // Trees are shifted down to patch a bug where they don't sit on the terrain surface
             // correctly
@@ -206,7 +209,8 @@ void TerrainAssetFactory::generateTreePlacements(
             placement.position.y -= species.model->getMinCoordinates().y + groundFlushBias;
             species.model->allInstances.push_back(placement);
             trunks.push_back({placement.position + species.trunkOffset, species.trunkRadius,
-                              species.trunkHeight});
+                              species.trunkHeight, treeEntity,
+                              static_cast<uint32_t>(species.model->allInstances.size() - 1)});
 
             // The imposter quad is built around the model's center rather than its base.
             placement.position += species.imposterCenterOffset;
@@ -341,7 +345,8 @@ void TerrainAssetFactory::createTreeImposter(TreeSpecies& species) {
         Registry.emplace<InstancedRenderable>(imposterEntity, imposterModel,
                                               Display.getImposterModelShaderID(),
                                               RenderLayer::TreeImposters, true);
-        Registry.emplace<TerrainTreeImposter>(imposterEntity, baker.gridRes, species.modelIndex);
+        Registry.emplace<TerrainTreeImposter>(imposterEntity, baker.gridRes, species.modelIndex,
+                                              treeEntity);
         Registry.emplace<InstanceLOD>(imposterEntity, TerrainConfig::treeImposterDistanceLOD, true);
     }
 }

@@ -40,6 +40,7 @@ class ComputeShader : public ShaderProgram {
 
         // delete the shaders as they're linked into our program now and no longer necessary
         glDeleteShader(compute);
+        cacheActiveUniforms();  // so UniformUpdater can fill in the shared uniforms too
 
         std::cout << "Compute shader created with ID: " << ID << std::endl;
     }

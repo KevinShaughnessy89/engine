@@ -42,6 +42,7 @@ void MovementController::setMovementKeyBindings() {
 void MovementController::setKeyEventBindings() {
     insertKeyEventCallbackFunction(GLFW_KEY_F, &MovementController::cycleCameraMode);
     insertKeyEventCallbackFunction(GLFW_KEY_LEFT_SHIFT, &MovementController::toggleMovementState);
+    insertKeyEventCallbackFunction(GLFW_KEY_SPACE, &MovementController::jump);
 }
 
 void MovementController::onKeyEvent(int key, int scancode, int action, int mods) {
@@ -167,6 +168,15 @@ void MovementController::toggleMovementState() {
     auto& body = Registry.get<KinematicBody>(CharacterController::activeCharacter);
     body.movementState =
         body.movementState == MovementState::RUN ? MovementState::WALK : MovementState::RUN;
+}
+
+// The free camera has no body to lift, and CharacterController decides whether it can leave the
+// ground.
+void MovementController::jump() {
+    if (ImGui::GetIO().WantCaptureKeyboard) return;
+    auto& camState = Registry.get<CameraState>(CameraController::activeCamera);
+    if (camState.cameraMode == CameraMode::FREE) return;
+    Registry.get<KinematicBody>(CharacterController::activeCharacter).jumpRequested = true;
 }
 
 void MovementController::moveLeft(double deltaTime) {

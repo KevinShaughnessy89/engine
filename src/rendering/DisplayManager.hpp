@@ -33,6 +33,7 @@ class DisplayManager {
     void useCombineShader();
     void useExtractBrightShader();
     ShaderProgram* getBlurShader() { return blurShader; }
+    ShaderProgram* getBloomExtractShader() { return bloomExtractShader; }
     ShaderProgram* getCombineShader() { return combineShader; }
     ShaderProgram* getSunShader() { return sunShader; }
     ShaderProgram* getWaterShader() { return waterShader; }
@@ -45,6 +46,7 @@ class DisplayManager {
     ShaderProgram* getPrefilterShader() { return prefilterShader; }
     ShaderProgram* getBrdfLUTShader() { return brdfLUTShader; }
     ComputeShader* getNormalMapShader() { return normalMapShader; }
+    ComputeShader* getGrassBladesShader() { return grassBladesShader; }
     void init();
     void render(double deltaTime);
     void setAspectValues(float frameBufferWidth, float frameBufferHeight);
@@ -75,6 +77,7 @@ class DisplayManager {
     ShaderProgram* skyShader;
     ShaderProgram* particleShader;
     ShaderProgram* blurShader;
+    ShaderProgram* bloomExtractShader;
     ShaderProgram* combineShader;
     ShaderProgram* sunShader;
     ShaderProgram* waterShader;
@@ -87,5 +90,6 @@ class DisplayManager {
     ShaderProgram* prefilterShader;
     ShaderProgram* brdfLUTShader;
     ComputeShader* normalMapShader;
+    ComputeShader* grassBladesShader;
     glm::mat4 orthographicMatrix;
 };

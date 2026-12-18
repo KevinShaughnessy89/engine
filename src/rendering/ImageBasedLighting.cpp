@@ -182,10 +182,9 @@ void ImageBasedLighting::generateEnvironmentMap() {
     ShaderProgram* shader = Display.getSkyShader();
     shader->use();
     shader->setVec3("sunPosition", capturedSun.position);
-    shader->setVec3("horizonColor", capturedSun.horizonColor);
-    shader->setVec3("topColor", capturedSun.topColor);
-    shader->setVec3("bottomColor", capturedSun.bottomColor);
+    shader->setInt("skyOnly", 1);  // stars and clouds would flicker and shift the lighting
     renderToCube(shader, SceneState::environmentMap, 0, environmentSize);
+    shader->setInt("skyOnly", 0);
 
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_CUBE_MAP, SceneState::environmentMap);

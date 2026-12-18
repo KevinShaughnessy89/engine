@@ -11,6 +11,9 @@
 //     float lacunarity;
 // };
 
+// The ground around placed lakes; its targetX/targetZ are unused.
+Biome lakeBiome = {0.0f, 0.0f, 25.0f, 0.0025f, 1.0f, 0.001f, 0.35f, 3, 1.8f};
+
 std::vector<Biome> biomes = {
     // PLAINS - gentle, rolling terrain (quadrant: east)
     {0.3f, 0.0f, 20.0f, 0.003f, 0.5f, 0.001f, 10.0f, 3, 1.8f},

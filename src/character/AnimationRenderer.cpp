@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "character/HeadLookCorrector.hpp"
 #include "character/IKFootCorrector.hpp"
 #include "character/PoseUtils.hpp"
 #include "components/physics/KinematicBody.hpp"
@@ -24,6 +25,11 @@ namespace {
 
 bool isValidClip(const std::vector<AnimationClip>& clips, int clipID) {
     return clipID >= 0 && clipID < (int)clips.size();
+}
+
+// Wraps a looping clip's time; a one-shot holds just short of its last frame.
+float advanceClipTime(const AnimationClip& clip, float rawTime) {
+    return clip.loops ? fmod(rawTime, clip.duration) : std::min(rawTime, clip.duration - 1e-4f);
 }
 
 // Smoothstep so the crossfade eases in and out instead of changing pose velocity abruptly.
@@ -188,7 +194,8 @@ glm::vec3 withoutRootMotion(glm::vec3 translation, const AnimationClip& clip) {
 
 // Pipeline: sample localPose -> extract root motion -> FK -> foot IK -> skin matrices.
 void computeSkinMatrices(SkeletonComponent& skeleton, const FootIKRig* footIKRig,
-                         FootIKState* footIKState, const AnimationState& animationState,
+                         FootIKState* footIKState, const HeadLook* headLook,
+                         const AnimationState& animationState,
                          bool activeLooped, bool fromLooped, std::span<glm::mat4> skinMatrices,
                          const glm::mat4& modelMatrix, bool isGrounded, float horizontalSpeed,
                          float deltaTime) {
@@ -260,6 +267,9 @@ void computeSkinMatrices(SkeletonComponent& skeleton, const FootIKRig* footIKRig
                                        horizontalSpeed, deltaTime);
     }
 
+    // After foot IK, which reruns forward kinematics from localPose, so the turn survives it.
+    if (headLook) HeadLookCorrector::applyHeadLook(skeleton, *headLook);
+
     // The offset (inverse bind) matrix takes a vertex into bone space; modelPose takes it back out.
     for (int i = 0; i < numBones; i++) {
         skinMatrices[i] = skeleton.modelPose[i] * skeleton.bones[i].offsetMatrix;
@@ -308,7 +318,9 @@ void startClipTransition(AnimationState& animationState, int nextClipID) {
     // locomotion swap instead of crossfading into the opposite stride. Idle has no stride to
     // match against, so phase-remapping into/out of it just lands at an arbitrary point in the
     // other clip's loop -- skip it and start that clip at its own frame zero instead.
-    bool touchesIdle = clips[previousClipID].name == "Idle" || clips[nextClipID].name == "Idle";
+    // A one-shot has no phase to match either, so a clip entering or leaving one starts at zero.
+    bool touchesIdle = clips[previousClipID].name == "Idle" || clips[nextClipID].name == "Idle" ||
+                       !clips[previousClipID].loops || !clips[nextClipID].loops;
     const float previousDuration = clips[previousClipID].duration;
     animationState.currentTime = (!touchesIdle && previousDuration > 0.0f)
                                      ? previousTime / previousDuration * clips[nextClipID].duration
@@ -335,8 +347,8 @@ void updateAnimationState(float deltaTime, GLuint ssbo) {
         const float step = deltaTime * animationState.playbackSpeed;
         const AnimationClip& activeClip = animationState.clips[animationState.activeClipID];
         float rawTime = animationState.currentTime + step;
-        animationState.currentTime = fmod(rawTime, activeClip.duration);
-        bool activeLooped = rawTime >= activeClip.duration;
+        animationState.currentTime = advanceClipTime(activeClip, rawTime);
+        bool activeLooped = activeClip.loops && rawTime >= activeClip.duration;
 
         // The outgoing clip has to keep playing at the same rate, or its half of the crossfade
         // freezes mid-stride and trades the pop for a stutter.
@@ -344,8 +356,8 @@ void updateAnimationState(float deltaTime, GLuint ssbo) {
         if (animationState.isBlending) {
             const AnimationClip& fromClip = animationState.clips[animationState.fromClipID];
             float rawFromTime = animationState.fromTime + step;
-            animationState.fromTime = fmod(rawFromTime, fromClip.duration);
-            fromLooped = rawFromTime >= fromClip.duration;
+            animationState.fromTime = advanceClipTime(fromClip, rawFromTime);
+            fromLooped = fromClip.loops && rawFromTime >= fromClip.duration;
         }
 
         animationState.skinSlot = entityIndex;
@@ -365,7 +377,8 @@ void updateAnimationState(float deltaTime, GLuint ssbo) {
         }
 
         computeSkinMatrices(skeleton, Registry.try_get<FootIKRig>(entity),
-                            Registry.try_get<FootIKState>(entity), animationState, activeLooped,
+                            Registry.try_get<FootIKState>(entity), Registry.try_get<HeadLook>(entity),
+                            animationState, activeLooped,
                             fromLooped, skinMatricesSpan, modelMatrix, isGrounded, horizontalSpeed,
                             deltaTime);
 
@@ -386,6 +399,21 @@ void updateAnimationState(float deltaTime, GLuint ssbo) {
     glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, allSkinMatrices.size() * sizeof(glm::mat4),
                     allSkinMatrices.data());
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
+}
+
+int findBone(entt::entity entity, const std::string& name) {
+    const auto* skeleton = Registry.try_get<SkeletonComponent>(entity);
+    if (!skeleton) return -1;
+    for (const BoneInfo& bone : skeleton->bones) {
+        if (bone.name == name) return bone.ID;
+    }
+    return -1;
+}
+
+std::optional<glm::mat4> getBoneWorldTransform(entt::entity entity, int boneID) {
+    const auto* skeleton = Registry.try_get<SkeletonComponent>(entity);
+    if (!skeleton || boneID < 0 || boneID >= (int)skeleton->modelPose.size()) return std::nullopt;
+    return UniformUpdater::calculateModelMatrix(entity) * skeleton->modelPose[boneID];
 }
 
 }  // namespace AnimationRenderer
