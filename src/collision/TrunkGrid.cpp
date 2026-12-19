@@ -11,6 +11,7 @@ CapsuleData Trunk::capsule() const {
 
 TrunkGrid::TrunkGrid(const std::vector<Trunk>& trunks) {
     for (const Trunk& trunk : trunks) {
+        if (trunk.radius <= 0.0f) continue;  // ferns and the like only need culling
         cells[cellAt(trunk.base.x, trunk.base.z)].push_back(trunk);
         widestRadius = std::max(widestRadius, trunk.radius);
     }

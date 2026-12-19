@@ -40,6 +40,7 @@ class InstancedModel {
     // frustum-culls this each frame and pushes only the visible subset into meshes via
     // updateVisibleInstances(), rather than submitting every instance to the GPU every frame.
     std::vector<InstancedMeshVertex> allInstances;
+    float largestInstance = 1.0f;  // the biggest scale among them
     void setInstances(std::vector<InstancedMeshVertex>&& instances);
     void updateVisibleInstances(const std::vector<InstancedMeshVertex>& visibleInstances);
     void addTexture(std::string name, std::string uniform);

@@ -2,6 +2,7 @@
 
 #include "spotLights.glsl"
 #include "waterWaves.glsl"
+#include "weather.glsl"
 
 out vec4 FragColor;
 
@@ -60,11 +61,18 @@ vec2 ripples(vec2 p, float viewDistance) {
     return slope;
 }
 
+// The sky colors are for clear weather; clouds turn them grey.
+vec3 clouded(vec3 color) {
+    float brightness = dot(color, vec3(0.2126, 0.7152, 0.0722));
+    return mix(color, 0.65 * brightness * vec3(0.92, 0.97, 1.05), overcast);
+}
+
 vec3 skyColor(vec3 direction, vec3 sun) {
     float t = clamp(direction.y, 0.0, 1.0);
     vec3 sky = t < 0.3 ? mix(bottomColor, horizonColor, t / 0.3)
                        : mix(horizonColor, topColor, (t - 0.3) / 0.7);
-    return sky + pow(max(dot(direction, sun), 0.0), 100.0) * vec3(1.0, 0.6, 0.3);
+    return clouded(sky) +
+           pow(max(dot(direction, sun), 0.0), 100.0) * vec3(1.0, 0.6, 0.3) * (1.0 - overcast);
 }
 
 // Distance along the view axis of a stored depth value.
@@ -139,6 +147,9 @@ void main() {
     float swellFade = 1.0 - smoothstep(500.0, 2500.0, viewDistance);
     gerstner(basePos, shoreScale * swellFade, swellNormal, crest);
     vec2 slope = ripples(worldPos.xz, viewDistance);
+    if (rainAmount > 0.0 && viewDistance < 50.0) {
+        slope += rainRipples(worldPos.xz) * (1.0 - smoothstep(15.0, 50.0, viewDistance));
+    }
     vec3 N = normalize(swellNormal + vec3(-slope.x, 0.0, -slope.y));
 
     bool below = viewPos.y < seaLevel;
@@ -167,7 +178,7 @@ void main() {
     float waterDepth = max(worldPos.y - bedPos.y, 0.0);
 
     vec3 sunLight = lightColor * sunUp / 3.14159;
-    vec3 ambient = topColor * 0.5 + horizonColor * 0.2;
+    vec3 ambient = clouded(topColor * 0.5 + horizonColor * 0.2);
     vec3 scatterColor = vec3(0.008, 0.09, 0.11) * (sunLight * max(sun.y, 0.0) + ambient);
 
     // Red dies first, then green, so deep water turns blue.

@@ -12,9 +12,6 @@ struct AnimationRegistry {
 
 namespace AnimationRenderer {
 
-extern int MAX_BONES_PER_SKELETON;
-extern int MAX_ANIMATED_ENTITIES;
-
 extern std::unordered_map<std::string, AnimationRegistry> registry;
 
 void updateAnimationState(float deltaTime, GLuint ssbo);

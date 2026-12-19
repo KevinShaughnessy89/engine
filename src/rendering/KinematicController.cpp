@@ -118,7 +118,11 @@ void KinematicController::updateBody(entt::entity entity, double deltaTime) {
         body.airVelocity = glm::vec3(body.velocity.x, 0.0f, body.velocity.z);
     }
     if (cameraState.cameraMode != CameraMode::FREE) {
+        constexpr float turnSpeed = 15.0f;  // 1/s, higher turns into a diagonal faster
+        body.travelYaw += (body.travelYawTarget - body.travelYaw) *
+                          (1.0f - std::exp(-turnSpeed * float(deltaTime)));
         body.orientation =
+            glm::angleAxis(body.travelYaw, CameraConstants::WORLD_UP_AXIS) *
             glm::quatLookAt(glm::normalize(glm::vec3(view.forward.x, 0.0f, view.forward.z)),
                             CameraConstants::WORLD_UP_AXIS);
     }

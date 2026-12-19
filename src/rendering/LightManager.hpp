@@ -4,11 +4,11 @@
 #include "rendering/ShadowMapGenerator.hpp"
 #include "rendering/ShadowState.hpp"
 
-// Packs every enabled SpotLightSource into one UBO that the lit shaders loop over.
+// Packs the enabled spot and point lights into one UBO that the lit shaders loop over.
 class LightManager {
    public:
     // Must match MAX_SPOT_LIGHTS and the block's binding in pbr.glsl.
-    static constexpr int maxSpotLights = 16;
+    static constexpr int maxSpotLights = 16;  // spot and point lights together
     static constexpr GLuint bindingPoint = 1;
 
     void init();

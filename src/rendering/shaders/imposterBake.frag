@@ -7,7 +7,8 @@ uniform sampler2D textureDiffuse;
 
 void main() {
     vec4 texColor = texture(textureDiffuse, TexCoords);
-    if (texColor.a < 0.5) discard;
+    // Low, since a tree this small blurs its thin leaves toward transparent.
+    if (texColor.a < 0.3) discard;
 
     FragColor = vec4(texColor.rgb, 1.0);
 }

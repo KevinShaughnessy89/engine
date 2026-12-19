@@ -72,6 +72,10 @@ void ModelLoader::loadScene(const std::string& path) {
             data.flipUVs = entry["flipUVs"].GetBool();
         }
 
+        if (entry.HasMember("applyParentTransforms")) {
+            data.applyParentTransforms = entry["applyParentTransforms"].GetBool();
+        }
+
         if (entry.HasMember("nodes")) {
             for (const auto& nodeName : entry["nodes"].GetArray()) {
                 data.nodes.push_back(nodeName.GetString());
@@ -90,8 +94,12 @@ void ModelLoader::loadScene(const std::string& path) {
             const rapidjson::Value& anims = entry["animations"];
             for (auto animIt = anims.MemberBegin(); animIt != anims.MemberEnd(); animIt++) {
                 std::string animName = animIt->name.GetString();
-                std::string animPath = Config::ProjectRootDir + animIt->value.GetString();
-                data.animations.push_back(std::make_pair(animName, animPath));
+                // Either a path, or a path and the clip to take from a file holding several.
+                const rapidjson::Value& source = animIt->value;
+                bool picksClip = source.IsObject();
+                std::string path = picksClip ? source["path"].GetString() : source.GetString();
+                std::string clip = picksClip ? source["clip"].GetString() : "";
+                data.animations.push_back({animName, Config::ProjectRootDir + path, clip});
             }
         }
 
@@ -184,16 +192,46 @@ void ModelLoader::createModel(ModelData& data, std::unique_ptr<Model> modelPtr,
     modelPtr->directory = modelPtr->modelPath.substr(0, modelPtr->modelPath.find_last_of('/'));
     materialCache.clear();
     AnimationModelLoader::clear();
+    if (data.applyParentTransforms) AnimationModelLoader::registerBones(scene);
 
-    processNode(modelPtr.get(), node, scene);
+    processNode(modelPtr.get(), node, scene, data.applyParentTransforms);
 
     if (!modelPtr->meshes.empty()) {
         auto e = Registry.create();
         data.entity = e;
         Registry.emplace<Renderable>(e, modelPtr.get(), data.shaderID, data.renderLayer, true,
                                      data.forwardOffsetDegrees);
-        Registry.emplace<SkeletonComponent>(
+        auto& skeleton = Registry.emplace<SkeletonComponent>(
             e, PoseUtils::makeSkeleton(AnimationModelLoader::buildSkeleton(scene->mRootNode)));
+        skeleton.rootTransform = AnimationModelLoader::rootTransform();
+
+        // The bind pose can stand away from where the model is drawn, so take bounds from the rest pose.
+        if (data.applyParentTransforms && !skeleton.bones.empty()) {
+            for (const BoneInfo& bone : skeleton.bones) {
+                skeleton.localPose[bone.ID] = bone.localBindTransform;
+            }
+            PoseUtils::forwardKinematics(skeleton);
+
+            glm::vec3 boundsMin(std::numeric_limits<float>::infinity());
+            glm::vec3 boundsMax(-std::numeric_limits<float>::infinity());
+            for (const auto& mesh : modelPtr->meshes) {
+                for (const MeshVertex& vertex : mesh->vertices) {
+                    glm::vec4 posed(0.0f);
+                    for (int i = 0; i < 4; i++) {
+                        int boneID = vertex.boneIDs[i];
+                        posed += vertex.boneWeights[i] * (skeleton.modelPose[boneID] *
+                                                          skeleton.bones[boneID].offsetMatrix *
+                                                          vertex.position);
+                    }
+                    boundsMin = glm::min(boundsMin, glm::vec3(posed));
+                    boundsMax = glm::max(boundsMax, glm::vec3(posed));
+                }
+            }
+            for (int axis = 0; axis < 3; axis++) {
+                modelPtr->min[axis] = boundsMin[axis];
+                modelPtr->max[axis] = boundsMax[axis];
+            }
+        }
         entities[data.name].push_back(e);
 
         models.push_back(std::move(modelPtr));
@@ -206,7 +244,7 @@ void ModelLoader::createInstancedModel(ModelData& data, std::unique_ptr<Instance
     modelPtr->name = data.name;
     modelPtr->directory = data.path.substr(0, data.path.find_last_of('/'));
     materialCache.clear();
-    processNode(modelPtr.get(), node, scene);
+    processNode(modelPtr.get(), node, scene, data.applyParentTransforms);
 
     if (!modelPtr->meshes.empty()) {
         auto e = Registry.create();
@@ -223,28 +261,43 @@ void ModelLoader::createInstancedModel(ModelData& data, std::unique_ptr<Instance
 }
 
 template <typename ModelT>
-void ModelLoader::processNode(ModelT* model, aiNode* node, const aiScene* scene) {
+void ModelLoader::processNode(ModelT* model, aiNode* node, const aiScene* scene,
+                              bool applyParentTransforms, const glm::mat4& parentTransform,
+                              int parentBoneID) {
     // process each mesh located at the current node
     glm::mat4 transform = glm::transpose(glm::make_mat4(&node->mTransformation.a1));
+    int boneID = parentBoneID;
+    if (applyParentTransforms) {
+        transform = parentTransform * transform;
+        int ownBoneID = AnimationModelLoader::findBone(node);
+        if (ownBoneID != -1) {
+            boneID = ownBoneID;
+            transform = AnimationModelLoader::bindTransform(boneID);
+        }
+    }
     model->transform = transform;
-    // Correct matrix for normals/tangents under non-uniform scale:
-    glm::mat3 normalMatrix = glm::mat3(glm::transpose(glm::inverse(transform)));
     if (node->mNumMeshes > 0) {
         for (unsigned int i = 0; i < node->mNumMeshes; i++) {
             aiMesh* mesh = scene->mMeshes[node->mMeshes[i]];
-            processMesh(model, mesh, scene, transform, normalMatrix);
+            // A skinned mesh is placed by its bones, not by the node holding it.
+            bool placedByBones = applyParentTransforms && mesh->HasBones();
+            processMesh(model, mesh, scene,
+                        placedByBones ? AnimationModelLoader::meshToModel() : transform, boneID);
         }
     }
     // after we've processed all of the meshes (if any) we then recursively process each of the
     // children nodes
     for (unsigned int i = 0; i < node->mNumChildren; i++) {
-        processNode(model, node->mChildren[i], scene);
+        processNode(model, node->mChildren[i], scene, applyParentTransforms, transform,
+                    boneID);
     }
 }
 
 template <typename ModelT>
 void ModelLoader::processMesh(ModelT* model, aiMesh* mesh, const aiScene* scene,
-                              const glm::mat4& transform, const glm::mat3& normalMatrix) {
+                              const glm::mat4& transform, int rigidBoneID) {
+    // Correct matrix for normals/tangents under non-uniform scale:
+    glm::mat3 normalMatrix = glm::mat3(glm::transpose(glm::inverse(transform)));
     std::vector<MeshVertex> vertices;
     std::vector<unsigned int> indices;
     std::vector<Texture*> textures;
@@ -316,7 +369,15 @@ void ModelLoader::processMesh(ModelT* model, aiMesh* mesh, const aiScene* scene,
     }
 
     // Bones yo
-    if (mesh->HasBones()) AnimationModelLoader::addBoneWeights(mesh, vertices);
+    if (mesh->HasBones()) {
+        AnimationModelLoader::addBoneWeights(mesh, vertices);
+    } else if (rigidBoneID != -1) {
+        // An unskinned part hung from a bone, like antlers on a head, follows that bone alone.
+        for (MeshVertex& vertex : vertices) {
+            vertex.boneIDs = glm::ivec4(rigidBoneID, 0, 0, 0);
+            vertex.boneWeights = glm::vec4(1.0f, 0.0f, 0.0f, 0.0f);
+        }
+    }
 
     aiMaterial* material = scene->mMaterials[mesh->mMaterialIndex];
     aiString name;
@@ -349,10 +410,14 @@ void ModelLoader::processMesh(ModelT* model, aiMesh* mesh, const aiScene* scene,
         for (Texture* tex : loadMaterialTextures(material, scene, slot.type, model->name)) {
             // glTF packs roughness and metalness in one image, which then needs both uniforms.
             if (isRoughness && std::find(textures.begin(), textures.end(), tex) != textures.end()) {
-                std::string name = tex->name + "_roughness";
-                auto alias = std::make_unique<Texture2D>(tex->textureID, name);
-                tex = alias.get();
-                Textures.addTexture(name, std::move(alias));
+                Texture*& roughnessAlias = roughnessAliases[tex];
+                if (!roughnessAlias) {
+                    std::string name = tex->name + "_roughness";
+                    auto alias = std::make_unique<Texture2D>(tex->textureID, name);
+                    roughnessAlias = alias.get();
+                    Textures.addTexture(name, std::move(alias));
+                }
+                tex = roughnessAlias;
             }
             if (!slot.isColor) tex->readAsData();
             tex->setUniform(slot.uniform);
@@ -426,7 +491,7 @@ void ModelLoader::createMesh(InstancedModel* model, std::vector<MeshVertex>& ver
 void ModelLoader::processAnimations(const ModelData& data) {
     auto& registryEntry = AnimationRenderer::registry[data.name];
 
-    for (const auto& [animName, animPath] : data.animations) {
+    for (const auto& [animName, animPath, clipName] : data.animations) {
         auto* scene = importer.ReadFile(animPath.c_str(), aiProcess_GlobalScale);
         if (!scene) {
             std::cout << "ERROR::ASSIMP:: " << importer.GetErrorString() << std::endl;
@@ -436,6 +501,7 @@ void ModelLoader::processAnimations(const ModelData& data) {
         }
         for (unsigned int i = 0; i < scene->mNumAnimations; i++) {
             const aiAnimation* anim = scene->mAnimations[i];
+            if (!clipName.empty() && clipName != anim->mName.C_Str()) continue;
             AnimationClip clip = AnimationModelLoader::loadClip(anim);
             clip.name = animName;  // use the JSON key, not the FBX's internal track name
             if (clip.name.starts_with("Strafe-")) {
@@ -451,6 +517,10 @@ void ModelLoader::processAnimations(const ModelData& data) {
             }
             registryEntry.clips.push_back(clip);
             registryEntry.nameToID[clip.name] = static_cast<int>(registryEntry.clips.size() - 1);
+        }
+        if (!registryEntry.nameToID.contains(animName)) {
+            std::cout << "Warning: no animation \"" << clipName << "\" in " << animPath
+                      << std::endl;
         }
     }
 
@@ -496,6 +566,12 @@ Material ModelLoader::extractMaterial(aiMaterial* material) {
         mat.roughness = 1.0f;  // an FBX roughness map stands on its own
     }
     material->Get(AI_MATKEY_METALLIC_FACTOR, mat.metalness);
+    // Assimp also reports metalness 1 for specular/glossiness materials, which have none.
+    float glossiness = 0.0f;
+    if (material->Get(AI_MATKEY_GLOSSINESS_FACTOR, glossiness) == AI_SUCCESS) {
+        mat.roughness = 1.0f - glossiness;
+        mat.metalness = 0.0f;
+    }
     material->Get(AI_MATKEY_TRANSPARENCYFACTOR, mat.transparencyFactor);
     material->Get(AI_MATKEY_OPACITY, mat.opacity);
     material->Get(AI_MATKEY_REFLECTIVITY, mat.reflectivity);
@@ -524,7 +600,6 @@ std::vector<Texture*> ModelLoader::loadMaterialTextures(aiMaterial* mat, const a
     for (unsigned int i = 0; i < mat->GetTextureCount(type); i++) {
         aiString str;
         mat->GetTexture(type, i, &str);
-        std::cout << "Loading texture: " << str.C_Str() << std::endl;
 
         Texture* texture = nullptr;
         auto [embeddedTexture, index] = scene->GetEmbeddedTextureAndIndex(str.C_Str());

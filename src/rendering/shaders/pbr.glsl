@@ -2,6 +2,7 @@
 // and from the sky. Include after #version.
 
 #include "spotLights.glsl"
+#include "weather.glsl"
 
 const float PI = 3.14159265359;
 
@@ -24,6 +25,21 @@ struct Surface {
 Surface makeSurface(vec3 normal, vec3 albedo, float roughness, float metalness) {
     return Surface(normal, albedo, mix(vec3(0.04), albedo, metalness), clamp(roughness, 0.05, 1.0),
                    metalness, 1.0);
+}
+
+// Water soaks in and fills the pores: darker and smoother, most of all where rain can land.
+void wetSurface(inout Surface s, float exposed) {
+    float soak = exposed * wetness * smoothstep(-0.4, 0.4, s.normal.y);
+    s.albedo *= mix(1.0, WET_DARKENING, soak * (1.0 - s.metalness));
+    s.roughness *= mix(1.0, 0.5, soak);
+    s.roughness = max(s.roughness, 0.05);
+}
+
+void snowSurface(inout Surface s, float amount) {
+    s.albedo = mix(s.albedo, SNOW_ALBEDO, amount);
+    s.F0 = mix(s.F0, vec3(0.04), amount);
+    s.roughness = mix(s.roughness, 0.9, amount);
+    s.metalness *= 1.0 - amount;
 }
 
 // How many microfacets face the half vector (GGX).

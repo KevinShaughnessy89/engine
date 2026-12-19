@@ -154,9 +154,6 @@ void ProjectileManager::registerFireCallback(int key) {
 }
 
 void ProjectileManager::setDefaultKeyBindings() {
-    registerFireCallback(GLFW_MOUSE_BUTTON_LEFT);
-
-    // Example of additional bindings you might want
     registerCallback(GLFW_KEY_Q, &ProjectileManager::switchProjectileType);
 }
 

@@ -46,10 +46,30 @@ class TerrainAssetFactory {
    public:
     ImposterBaker baker;
     std::vector<TreeSpecies> treeSpecies = {
-        {"trees", 0, "tree_imposter_0"},
-        {"treePack", 0, "tree_imposter_pack_01_1"},
-        {"treePack", 1, "tree_imposter_pack_02_2"},
-        {"treePack", 2, "tree_imposter_pack_03_1"},
+        {"alder", 0, "tree_imposter_alder_a", 1.0f, 0.8f, 1.2f, 0.3f},
+        {"alder", 1, "tree_imposter_alder_b", 1.2f, 0.8f, 1.2f, 0.3f},
+        {"alder", 2, "tree_imposter_alder_c", 1.2f, 0.8f, 1.2f, 0.3f},
+        {"alder", 3, "tree_imposter_alder_d", 1.0f, 0.8f, 1.2f, 0.3f},
+        {"oak", 0, "tree_imposter_oak_a", 1.0f, 0.8f, 1.2f, 0.3f},
+        {"oak", 1, "tree_imposter_oak_b", 1.0f, 0.8f, 1.2f, 0.3f},
+        {"oak", 2, "tree_imposter_oak_c", 1.0f, 0.8f, 1.2f, 0.3f},
+        {"oak", 3, "tree_imposter_oak_d", 1.2f, 0.8f, 1.2f, 0.3f},
+    };
+    // Scattered around the trees and drawn only nearby, so these have no imposters.
+    std::vector<TreeSpecies> groundCover = {
+        {"fern", 0, "", 3.0f, 0.9f, 1.8f, 0.04f, 60.0f},
+        {"fern", 1, "", 3.0f, 0.9f, 1.8f, 0.04f, 60.0f},
+        {"fern", 2, "", 2.0f, 0.9f, 1.8f, 0.04f, 50.0f},
+        {"fern", 3, "", 2.0f, 0.9f, 1.8f, 0.04f, 50.0f},
+        {"anthurium", 0, "", 0.7f, 0.8f, 1.4f, 0.03f, 50.0f},
+        {"anthurium", 1, "", 0.7f, 0.8f, 1.4f, 0.03f, 50.0f},
+        {"anthurium", 2, "", 0.7f, 0.8f, 1.4f, 0.03f, 50.0f},
+        {"greasewood", 0, "", 0.8f, 0.8f, 1.5f, 0.03f, 60.0f},
+        {"greasewood", 1, "", 0.8f, 0.8f, 1.5f, 0.03f, 60.0f},
+        {"greasewood", 2, "", 0.8f, 0.8f, 1.5f, 0.03f, 60.0f},
+        {"greasewood", 3, "", 0.8f, 0.8f, 1.5f, 0.03f, 60.0f},
+        {"boulder", 0, "", 0.8f, 0.5f, 2.2f, 0.2f, 200.0f, true},
+        {"deadLog", 0, "", 0.8f, 0.8f, 1.6f, 0.08f, 120.0f, false, true},
     };
 
     void generateTreePlacements(std::unordered_map<glm::ivec2, std::unique_ptr<CollisionShapeGrid>,

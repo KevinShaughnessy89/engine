@@ -11,4 +11,5 @@ inline GLuint brdfLUT = 0;
 inline constexpr int irradianceMapTextureUnit = 21;
 inline constexpr int prefilterMapTextureUnit = 23;
 inline constexpr int brdfLUTTextureUnit = 25;
+inline constexpr int skyMapTextureUnit = 27;
 }  // namespace SceneState

@@ -9,6 +9,7 @@
 #include "components/rendering/ViewState.hpp"
 #include "core/Config.hpp"
 #include "core/Core.hpp"
+#include "core/Game.hpp"
 #include "core/KeyHandling.hpp"
 #include "core/PrecompiledHeader.hpp"
 #include "imgui.h"
@@ -40,7 +41,7 @@ void MovementController::setMovementKeyBindings() {
 }
 
 void MovementController::setKeyEventBindings() {
-    insertKeyEventCallbackFunction(GLFW_KEY_F, &MovementController::cycleCameraMode);
+    insertKeyEventCallbackFunction(GLFW_KEY_F, &MovementController::toggleCameraPerspective);
     insertKeyEventCallbackFunction(GLFW_KEY_LEFT_SHIFT, &MovementController::toggleMovementState);
     insertKeyEventCallbackFunction(GLFW_KEY_SPACE, &MovementController::jump);
 }
@@ -53,11 +54,12 @@ void MovementController::onKeyEvent(int key, int scancode, int action, int mods)
     }
 }
 
-void MovementController::cycleCameraMode() {
-    CameraController::cycleMode();
+void MovementController::toggleCameraPerspective() {
+    CameraController::togglePerspective();
 }
 
 void MovementController::onContinuousInput(double deltaTime, const KeyHandling& keyHandler) {
+    Registry.get<KinematicBody>(CharacterController::activeCharacter).moveInput = glm::ivec2(0);
     for (const auto& [key, func] : movementKeyBindings) {
         if (keyHandler.isKeyPressed(key)) {
             func(deltaTime);
@@ -83,7 +85,7 @@ void MovementController::mouseCursorEvent(double xposIn, double yposIn) {
     movementLastX = xpos;
     movementLastY = ypos;
 
-    if (ImGui::GetIO().WantCaptureMouse) return;
+    if (ImGui::GetIO().WantCaptureMouse || Game::showInventory) return;
 
     setYaw(glm::radians(xOffset));
     setPitch(glm::radians(yOffset));
@@ -128,11 +130,11 @@ void MovementController::applyMovement(const glm::vec3& freeVector, double delta
     }
 }
 
-void MovementController::applyDirection(MovementDirection direction) {
+void MovementController::applyDirection(const glm::ivec2& direction) {
     auto& camState = Registry.get<CameraState>(CameraController::activeCamera);
     if (camState.cameraMode != CameraMode::FREE) {
         auto& body = Registry.get<KinematicBody>(CharacterController::activeCharacter);
-        body.movementDirection = direction;
+        body.moveInput += direction;
     }
 }
 
@@ -141,7 +143,7 @@ void MovementController::moveForward(double deltaTime) {
     glm::vec3 forward =
         glm::normalize(glm::rotate(view.orientation, CameraConstants::WORLD_FORWARD_AXIS));
     applyMovement(forward, deltaTime);
-    applyDirection(MovementDirection::FORWARD);
+    applyDirection(glm::ivec2(0, 1));
 }
 
 void MovementController::moveBackward(double deltaTime) {
@@ -149,7 +151,7 @@ void MovementController::moveBackward(double deltaTime) {
     glm::vec3 forward =
         glm::normalize(glm::rotate(view.orientation, CameraConstants::WORLD_FORWARD_AXIS));
     applyMovement(-forward, deltaTime);
-    applyDirection(MovementDirection::BACKWARD);
+    applyDirection(glm::ivec2(0, -1));
 }
 
 void MovementController::moveRight(double deltaTime) {
@@ -161,7 +163,7 @@ void MovementController::moveRight(double deltaTime) {
     glm::vec3 up = glm::normalize(glm::cross(right, forward));
     glm::vec3 freeVector = glm::cross(forward, up);
     applyMovement(freeVector, deltaTime);
-    applyDirection(MovementDirection::RIGHT);
+    applyDirection(glm::ivec2(1, 0));
 }
 
 void MovementController::toggleMovementState() {
@@ -188,5 +190,5 @@ void MovementController::moveLeft(double deltaTime) {
     glm::vec3 up = glm::normalize(glm::cross(right, forward));
     glm::vec3 freeVector = glm::cross(forward, up);
     applyMovement(-freeVector, deltaTime);
-    applyDirection(MovementDirection::LEFT);
+    applyDirection(glm::ivec2(-1, 0));
 }

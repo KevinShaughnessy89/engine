@@ -2,6 +2,7 @@
 
 #include "SceneState.hpp"
 #include "core/Core.hpp"
+#include "environment/Weather.hpp"
 #include "rendering/DebugState.hpp"
 #include "rendering/DisplayManager.hpp"
 #include "rendering/GLState.hpp"
@@ -135,7 +136,8 @@ bool ImageBasedLighting::isSkyOutdated() const {
     const SunState& sun = currentSun();
     return sun.position != capturedSun.position || sun.topColor != capturedSun.topColor ||
            sun.horizonColor != capturedSun.horizonColor ||
-           sun.bottomColor != capturedSun.bottomColor;
+           sun.bottomColor != capturedSun.bottomColor ||
+           Weather::overcast != capturedOvercast;
 }
 
 GLuint ImageBasedLighting::createCubeMap(int size, int mipCount) {
@@ -178,10 +180,15 @@ void ImageBasedLighting::renderToCube(ShaderProgram* shader, GLuint cubeMap, int
 
 void ImageBasedLighting::generateEnvironmentMap() {
     capturedSun = currentSun();
+    capturedOvercast = Weather::overcast;
 
     ShaderProgram* shader = Display.getSkyShader();
     shader->use();
     shader->setVec3("sunPosition", capturedSun.position);
+    // The sky shader normally reads this same map, which mustn't be bound while it's drawn into.
+    glActiveTexture(GL_TEXTURE0 + SceneState::skyMapTextureUnit);
+    glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
+    shader->setInt("skyMap", SceneState::skyMapTextureUnit);
     shader->setInt("skyOnly", 1);  // stars and clouds would flicker and shift the lighting
     renderToCube(shader, SceneState::environmentMap, 0, environmentSize);
     shader->setInt("skyOnly", 0);

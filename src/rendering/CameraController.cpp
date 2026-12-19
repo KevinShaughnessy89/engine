@@ -58,21 +58,12 @@ void CameraController::init() {
     Registry.emplace<CameraState>(cameraEntity);
     Registry.emplace<ViewState>(cameraEntity);
     activeCamera = cameraEntity;
+    setMode(CameraMode::FIRST_PERSON);
 }
 
-void CameraController::cycleMode() {
+void CameraController::setMode(CameraMode mode) {
     auto& state = Registry.get<CameraState>(activeCamera);
-    switch (state.cameraMode) {
-        case CameraMode::FREE:
-            state.cameraMode = CameraMode::THIRD_PERSON;
-            break;
-        case CameraMode::THIRD_PERSON:
-            state.cameraMode = CameraMode::FIRST_PERSON;
-            break;
-        case CameraMode::FIRST_PERSON:
-            state.cameraMode = CameraMode::FREE;
-            break;
-    }
+    state.cameraMode = mode;
     state.modeChangedFlag = true;
 
     // Up close a 1 m near plane cuts through whatever the character is standing against. The other
@@ -80,6 +71,24 @@ void CameraController::cycleMode() {
     DisplayState::nearPlane = state.cameraMode == CameraMode::FIRST_PERSON ? 0.2f : 1.0f;
     Display.updatePerspectiveMatrix();
     std::cout << "Camera mode: " << cameraModeToString(state.cameraMode) << std::endl;
+}
+
+void CameraController::togglePerspective() {
+    const auto& state = Registry.get<CameraState>(activeCamera);
+    if (state.cameraMode == CameraMode::FREE) return;
+    setMode(state.cameraMode == CameraMode::FIRST_PERSON ? CameraMode::THIRD_PERSON
+                                                         : CameraMode::FIRST_PERSON);
+}
+
+void CameraController::setFreeLook(bool enabled) {
+    auto& state = Registry.get<CameraState>(activeCamera);
+    if (enabled == (state.cameraMode == CameraMode::FREE)) return;
+    if (enabled) state.modeBeforeFree = state.cameraMode;
+    setMode(enabled ? CameraMode::FREE : state.modeBeforeFree);
+}
+
+bool CameraController::isFirstPerson() {
+    return Registry.get<CameraState>(activeCamera).cameraMode == CameraMode::FIRST_PERSON;
 }
 
 entt::entity CameraController::hiddenEntity() {

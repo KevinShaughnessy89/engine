@@ -11,6 +11,7 @@
 #include "environment/ChunkManager.hpp"
 #include "environment/EnvironmentManager.hpp"
 #include "environment/TriangleManager.hpp"
+#include "items/ItemManager.hpp"
 #include "physics/PhysicsManager.hpp"
 #include "physics/ProjectileManager.hpp"
 #include "rendering/DisplayManager.hpp"
@@ -34,6 +35,7 @@ DisplayManager& Display = Core::Display();
 TextureManager& Textures = Core::Textures();
 ModuleManager& Modules = Core::Modules();
 EnemyManager& Enemies = Core::Enemies();
+ItemManager& Items = Core::Items();
 CommandBuffer& Commands = Core::Commands();
 TriangleManager& Triangles = Core::Triangles();
 ModelLoader& ModelRegistry = Core::Models();
@@ -126,6 +128,12 @@ ModuleManager& Core::Modules() {
 EnemyManager& Core::Enemies() {
     static EnemyManager instance;
     std::cout << "[Core] EnemyManager constructed\n";
+    return instance;
+}
+
+ItemManager& Core::Items() {
+    static ItemManager instance;
+    std::cout << "[Core] ItemManager constructed\n";
     return instance;
 }
 

@@ -91,7 +91,8 @@ void InstancedMesh::setupMesh() {
     // Set up instanced attributes
     glGenBuffers(1, &instancedVBO);
     glBindBuffer(GL_ARRAY_BUFFER, instancedVBO);
-    glBufferData(GL_ARRAY_BUFFER, maxInstances * sizeof(InstancedMeshVertex), NULL, GL_STREAM_DRAW);
+    glBufferData(GL_ARRAY_BUFFER, instanceCapacity * sizeof(InstancedMeshVertex), NULL,
+                 GL_STREAM_DRAW);
 
     // position (instanced)
     glEnableVertexAttribArray(2);
@@ -132,6 +133,11 @@ void InstancedMesh::uploadInstanceData() {
     }
 
     glBindBuffer(GL_ARRAY_BUFFER, instancedVBO);
+    if (instancedBufferData.size() > instanceCapacity) {
+        instanceCapacity = std::max(instancedBufferData.size(), 2 * instanceCapacity);
+        glBufferData(GL_ARRAY_BUFFER, instanceCapacity * sizeof(InstancedMeshVertex), NULL,
+                     GL_STREAM_DRAW);
+    }
     glBufferSubData(GL_ARRAY_BUFFER, 0, instancedBufferData.size() * sizeof(InstancedMeshVertex),
                     instancedBufferData.data());
     glBindBuffer(GL_ARRAY_BUFFER, 0);

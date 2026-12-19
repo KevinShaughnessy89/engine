@@ -14,9 +14,6 @@
 
 namespace AnimationRenderer {
 
-int MAX_BONES_PER_SKELETON = 100;
-int MAX_ANIMATED_ENTITIES = 64;
-
 std::unordered_map<std::string, AnimationRegistry> registry;
 
 }  // namespace AnimationRenderer
@@ -330,11 +327,9 @@ void startClipTransition(AnimationState& animationState, int nextClipID) {
 void updateAnimationState(float deltaTime, GLuint ssbo) {
     auto view = Registry.view<AnimationState, SkeletonComponent>();
 
-    std::vector<glm::mat4> allSkinMatrices(
-        AnimationRenderer::MAX_BONES_PER_SKELETON * AnimationRenderer::MAX_ANIMATED_ENTITIES,
-        glm::mat4(1.0f));
+    // Skeletons are packed back to back, so neither bones nor entities have a fixed limit.
+    std::vector<glm::mat4> allSkinMatrices;
 
-    int entityIndex = 0;
     for (auto entity : view) {
         auto& animationState = view.get<AnimationState>(entity);
         auto& skeleton = view.get<SkeletonComponent>(entity);
@@ -342,7 +337,10 @@ void updateAnimationState(float deltaTime, GLuint ssbo) {
         // The controller writes clipID as a request; a change means crossfade, not a snap.
         if (animationState.clipID != animationState.activeClipID)
             startClipTransition(animationState, animationState.clipID);
-        if (!isValidClip(animationState.clips, animationState.activeClipID)) continue;
+        if (!isValidClip(animationState.clips, animationState.activeClipID)) {
+            animationState.skinSlot = -1;
+            continue;
+        }
 
         const float step = deltaTime * animationState.playbackSpeed;
         const AnimationClip& activeClip = animationState.clips[animationState.activeClipID];
@@ -360,11 +358,10 @@ void updateAnimationState(float deltaTime, GLuint ssbo) {
             fromLooped = fromClip.loops && rawFromTime >= fromClip.duration;
         }
 
-        animationState.skinSlot = entityIndex;
-
-        glm::mat4* slice =
-            allSkinMatrices.data() + entityIndex * AnimationRenderer::MAX_BONES_PER_SKELETON;
-        std::span<glm::mat4> skinMatricesSpan(slice, skeleton.bones.size());
+        animationState.skinSlot = static_cast<int>(allSkinMatrices.size());
+        allSkinMatrices.resize(allSkinMatrices.size() + skeleton.bones.size(), glm::mat4(1.0f));
+        std::span<glm::mat4> skinMatricesSpan(allSkinMatrices.data() + animationState.skinSlot,
+                                              skeleton.bones.size());
         glm::mat4 modelMatrix = UniformUpdater::calculateModelMatrix(entity);
 
         // Without a body there's no motion to read, so leave the solver on its penetration
@@ -391,13 +388,13 @@ void updateAnimationState(float deltaTime, GLuint ssbo) {
                 animationState.fromClipID = -1;
             }
         }
-
-        entityIndex++;
     }
 
+    if (allSkinMatrices.empty()) return;
+
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, ssbo);
-    glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, allSkinMatrices.size() * sizeof(glm::mat4),
-                    allSkinMatrices.data());
+    glBufferData(GL_SHADER_STORAGE_BUFFER, allSkinMatrices.size() * sizeof(glm::mat4),
+                 allSkinMatrices.data(), GL_DYNAMIC_DRAW);
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
 }
 

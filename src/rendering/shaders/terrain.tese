@@ -1,12 +1,12 @@
 #version 460 core
 
-#include "groundDetail.glsl"
+#include "snowyGround.glsl"
 #include "terrainSurface.glsl"
 
 layout(triangles, fractional_odd_spacing, ccw) in;
 
 out vec3 teWorldPos;
-out vec3 teSmoothPos;  // before the bumps, which the shadow map leaves out
+out vec3 teSmoothPos;  // before the bumps and snow, which the shadow map leaves out
 out float teViewSpaceDepth;
 
 uniform mat4 model;
@@ -20,12 +20,12 @@ void main() {
 
     vec3 localPos = gl_TessCoord.x * p0 + gl_TessCoord.y * p1 + gl_TessCoord.z * p2;
 
-    // localPos.y is already the baked terrain height; only the detail bumps move the vertex.
+    // localPos.y is already the baked terrain height; only bumps and snow move the vertex.
     vec4 worldPosition = model * vec4(localPos, 1.0);
     vec3 normal = normalFromBaked(bakedSurface(worldPosition.xz));
 
     teSmoothPos = worldPosition.xyz;
-    worldPosition.xyz += detailOffset(worldPosition.xyz, normal);
+    worldPosition.xyz += snowyGroundOffset(worldPosition.xyz, normal, worldTexelSize / 64.0);
 
     teWorldPos = worldPosition.xyz;
     teViewSpaceDepth = -(view * worldPosition).z;

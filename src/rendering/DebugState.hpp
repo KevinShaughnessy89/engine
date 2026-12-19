@@ -39,11 +39,21 @@ inline bool showAxisGizmo = false;
 
 // Shadow tab: light shafts marched through the shadow maps (Renderer::renderVolumetrics()).
 inline bool volumetricsEnabled = true;
-inline float volumetricDensity = 0.0002f;  // share of light scattered per metre
+inline float volumetricDensity = 0.0001f;  // share of light scattered per metre
 inline float volumetricAnisotropy = 0.6f;
 inline float volumetricMaxDistance = 300.0f;
 inline int volumetricSteps = 16;
 inline float volumetricSpotScattering = 1.0f;
+
+// Sky tab: distant surfaces fade into the sky (combine.frag).
+inline bool fogEnabled = true;
+inline float fogVisibility = 40000.0f;  // metres; about where the terrain ends
+
+// Sky tab: mist lying over the lowlands, thinning with height above the sea (mist.glsl).
+inline bool mistEnabled = false;
+inline float mistVisibility = 700.0f;  // metres at which 2% shows through, down at sea level
+inline float mistHeight = 45.0f;       // metres up to thin by a factor of e
+inline float mistScattering = 0.1f;    // how brightly the sun and lamps light it up
 
 // Sky tab: while true, Game::updateWorldState() skips SunHelper::updateSunState() so the
 // per-frame sun simulation doesn't stomp the debug panel's manual SunState edits (and so
@@ -52,7 +62,7 @@ inline float volumetricSpotScattering = 1.0f;
 inline bool sunManualOverride = false;
 
 // Sky tab: while true, time of day advances and the sun moves through a full day/night cycle.
-inline bool sunMoving = false;
+inline bool sunMoving = true;
 
 // Terrain > Noise tab: domain-warp params for getHeightAt() (strength is a world-space offset).
 inline float warpFrequency = 0.00001f;
@@ -80,9 +90,9 @@ inline float lakeDepth = 30.0f;
 inline float lakeShoreWidth = 1200.0f;
 inline int lakeSeed = 1;
 inline bool showWater = true;
-inline float waveHeight = 1.2f;    // metres, shared between six swells
-inline float waveChop = 0.8f;      // how sharply the swell crests pinch
-inline float waterClarity = 14.0f; // metres of water you can see through
+inline float waveHeight = 1.2f;     // metres, shared between six swells
+inline float waveChop = 0.8f;       // how sharply the swell crests pinch
+inline float waterClarity = 14.0f;  // metres of water you can see through
 inline float foamAmount = 0.8f;
 inline bool waterReflections = true;
 

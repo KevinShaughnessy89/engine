@@ -58,6 +58,13 @@ void DisplayManager::loadShaders() {
     grassBladesShader = new ComputeShader(Config::grassBladesComputePath);
     skyShader = new ShaderProgram(Config::skyVertexPath, Config::skyFragmentPath);
     waterShader = new ShaderProgram(Config::waterVertexPath, Config::waterFragmentPath);
+    bloodMistShader =
+        new ShaderProgram(Config::bloodMistVertexPath, Config::bloodMistFragmentPath);
+    muzzleFlashShader =
+        new ShaderProgram(Config::muzzleFlashVertexPath, Config::muzzleFlashFragmentPath);
+    rainShader = new ShaderProgram(Config::rainVertexPath, Config::rainFragmentPath);
+    snowShader = new ShaderProgram(Config::snowVertexPath, Config::snowFragmentPath);
+    rainSplashShader = new ShaderProgram(Config::rainSplashVertexPath, Config::rainFragmentPath);
     particleShader = new ShaderProgram(Config::particleVertexPath, Config::particleFragmentPath);
     combineShader = new ShaderProgram(Config::combineVertexPath, Config::combineFragmentPath);
     blurShader = new ShaderProgram(Config::blurVertexPath, Config::blurFragmentPath);

@@ -32,11 +32,8 @@ struct GLStateFlags {
             case RenderLayer::Sun:
                 flags.depthMask = false;
                 flags.cullFace = false;
-                // The sun's orbit (SunHelper::distance/h) can exceed farPlane (e.g. ~1131 units
-                // at zenith vs. a 1000-unit far plane), which the hardware would otherwise clip
-                // entirely. Clamp instead of clip so it still draws, pinned at max depth, without
-                // touching the global far plane tuning.
-                flags.depthClamp = true;
+                // sun.vert pins it to the far plane, level with the cleared depth.
+                flags.depthFunc = GL_LEQUAL;
                 // Writes its alpha straight through: that's the sun mask Renderer::blur() reads.
                 flags.blend = false;
                 break;

@@ -2,6 +2,7 @@
 
 #include "PerlinNoise.hpp"
 #include "collision/TrunkGrid.hpp"
+#include "components/rendering/CloseUpTree.hpp"
 #include "components/rendering/InstanceLOD.hpp"
 #include "components/rendering/InstancedRenderable.hpp"
 #include "components/rendering/ShadowImposter.hpp"
@@ -157,21 +158,118 @@ void TerrainAssetFactory::generateTreePlacements(
     std::mt19937 rng(TerrainConfig::seed);
     std::uniform_real_distribution<float> unit(0.f, 1.f);
 
-    float maxSlope = 0.2f;
-    float groundFlushBias = 0.5f;  // Trees are shifted down to hide base geometry
+    std::vector<float> treeWeights, coverWeights;
+    for (const TreeSpecies& species : treeSpecies) treeWeights.push_back(species.weight);
+    for (const TreeSpecies& species : groundCover) coverWeights.push_back(species.weight);
+    std::discrete_distribution<size_t> pickTree(treeWeights.begin(), treeWeights.end());
+    std::discrete_distribution<size_t> pickCover(coverWeights.begin(), coverWeights.end());
 
-    std::vector<float> weights;
-    for (const TreeSpecies& species : treeSpecies) weights.push_back(species.weight);
-    std::discrete_distribution<size_t> pickSpecies(weights.begin(), weights.end());
-
-    // Runs again on every terrain regeneration, so drop the previous world's trees first.
-    for (const TreeSpecies& species : treeSpecies) {
-        species.model->allInstances.clear();
-        species.imposterModel->allInstances.clear();
+    // Runs again on every terrain regeneration, so drop the previous world's plants first.
+    for (const std::vector<TreeSpecies>* kinds : {&treeSpecies, &groundCover}) {
+        for (const TreeSpecies& species : *kinds) {
+            species.model->allInstances.clear();
+            species.model->largestInstance = species.maxScale;
+            if (!species.imposterModel) continue;
+            species.closeUpModel->allInstances.clear();
+            species.closeUpModel->largestInstance = species.maxScale;
+            species.imposterModel->allInstances.clear();
+            species.imposterModel->largestInstance = species.maxScale;
+        }
     }
 
+    // The ground's bumps are taller than a fern's hidden base, so small plants follow them.
+    int bumpSize = 0;
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, Textures.getTexture("data_terrain_displacement")->textureID);
+    glGetTexLevelParameteriv(GL_TEXTURE_2D, 3, GL_TEXTURE_WIDTH, &bumpSize);
+    std::vector<uint8_t> bumps(bumpSize * bumpSize);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glGetTexImage(GL_TEXTURE_2D, 3, GL_RED, GL_UNSIGNED_BYTE, bumps.data());
+
     std::vector<Trunk> trunks;
-    int treeCount = 0;
+
+    // Whether the ground is painted as rock; repeats layerWeights() in terrain.frag.
+    auto isRocky = [](const glm::vec2& xz, float slope, float aboveSea) {
+        auto hash = [](glm::vec2 p) {
+            p = glm::fract(p * glm::vec2(123.34f, 456.21f));
+            p += glm::dot(p, p + 45.32f);
+            return glm::fract(p.x * p.y);
+        };
+        auto valueNoise = [&hash](glm::vec2 p) {
+            const glm::vec2 cell = glm::floor(p);
+            const glm::vec2 f = glm::smoothstep(glm::vec2(0.0f), glm::vec2(1.0f), p - cell);
+            return glm::mix(
+                glm::mix(hash(cell), hash(cell + glm::vec2(1.0f, 0.0f)), f.x),
+                glm::mix(hash(cell + glm::vec2(0.0f, 1.0f)), hash(cell + 1.0f), f.x), f.y);
+        };
+        auto steepness = [](float degrees) { return 1.0f - std::cos(glm::radians(degrees)); };
+
+        const float noise = 0.65f * valueNoise(xz / 50.0f) + 0.35f * valueNoise(xz / 12.0f);
+        slope += (noise - 0.5f) * 0.04f;
+        const float rock = glm::smoothstep(steepness(39.0f), steepness(46.0f), slope);
+        const float scree =
+            glm::smoothstep(steepness(35.0f), steepness(41.0f), slope) * (1.0f - rock);
+
+        const float shoreTop = glm::mix(0.3f, 2.0f, valueNoise(xz / 60.0f)) +
+                               0.5f * (valueNoise(xz / 9.0f) - 0.5f);
+        const float shore =
+            1.0f - glm::smoothstep(shoreTop - 0.25f, shoreTop + 0.25f, aboveSea);
+        const float outcrop = glm::smoothstep(0.55f, 0.75f, valueNoise(xz / 18.0f));
+
+        // The shader doesn't draw a layer fainter than 0.04.
+        return rock + (1.0f - rock - scree) * shore * outcrop > 0.04f || scree > 0.5f;
+    };
+
+    auto plant = [&](const TreeSpecies& species, float x, float z, float flattest) {
+        // Runs in post-processing with every chunk loaded, so the baked map is present.
+        float height;
+        if (!Chunks.sampleBakedHeight(x, z, height)) return false;
+        if (height < DebugState::seaLevel + 1.0f) return false;  // nothing grows in the water
+        const glm::vec3 normal = Chunks.sampleBakedNormal(x, z);
+        if (normal.y < flattest) return false;
+        if (!species.blocksMovement &&
+            isRocky(glm::vec2(x, z), 1.0f - normal.y, height - DebugState::seaLevel)) {
+            return false;  // boulders are at home on rock
+        }
+
+        const bool isCover = !species.imposterModel;
+        if (isCover) {
+            // Matches detailOffset() in groundDetail.glsl.
+            const glm::ivec2 texel(glm::fract(glm::vec2(x, z) / 4.0f) *
+                                   static_cast<float>(bumpSize));
+            const float bump = bumps[std::min(texel.y, bumpSize - 1) * bumpSize +
+                                     std::min(texel.x, bumpSize - 1)] / 255.0f;
+            height += 0.5f * (bump - 0.372f);
+        }
+
+        const float scale = glm::mix(species.minScale, species.maxScale, unit(rng));
+        float yaw = glm::two_pi<float>() * unit(rng);
+        // Lying along the contour keeps both ends of a log on the ground.
+        if (species.liesAlongSlope && normal.y < 0.999f) yaw = std::atan2(normal.x, -normal.z);
+
+        // Same turn as rotationY() in instancedModel.vert.
+        auto turned = [&](const glm::vec3& offset) {
+            return scale * glm::vec3(std::cos(yaw) * offset.x - std::sin(yaw) * offset.z, offset.y,
+                                     std::sin(yaw) * offset.x + std::cos(yaw) * offset.z);
+        };
+
+        InstancedMeshVertex placement{glm::vec3(x, height, z), glm::vec3(scale), glm::vec3(1.0f),
+                                      glm::vec2(0.0f), yaw};
+        placement.position.y -= (species.model->getMinCoordinates().y + species.sink) * scale;
+        species.model->allInstances.push_back(placement);
+        trunks.push_back({placement.position + turned(species.trunkOffset),
+                          species.trunkRadius * scale, species.trunkHeight * scale,
+                          ModelRegistry.getEntity(species.modelName, species.modelIndex),
+                          static_cast<uint32_t>(species.model->allInstances.size() - 1)});
+
+        if (species.imposterModel) {
+            species.closeUpModel->allInstances.push_back(placement);
+            // The imposter quad is built around the model's center rather than its base.
+            placement.position += turned(species.imposterCenterOffset);
+            species.imposterModel->allInstances.push_back(placement);
+        }
+        return true;
+    };
 
     glm::ivec2 cameraChunk = GridHelper::worldToChunkIndex(
         Registry.get<ViewState>(CameraController::activeCamera).position);
@@ -182,50 +280,64 @@ void TerrainAssetFactory::generateTreePlacements(
         EnvironmentState::worldMax,
         glm::vec2((cameraChunk + TerrainConfig::treeRadius) * TerrainConfig::gridSize));
 
-    for (int x = treeMin.x; x < treeMax.x; x += 10) {
-        for (int z = treeMin.y; z < treeMax.y; z += 10) {
-            float noise = PerlinNoise::perlin2D(x * 0.05f, z * 0.05f);
+    const float flattestCover = 0.8f;
+    int treeCount = 0;
+    int coverCount = 0;
+    const float spacing = TerrainConfig::treeSpacing;
+    for (float x = treeMin.x; x < treeMax.x; x += spacing) {
+        for (float z = treeMin.y; z < treeMax.y; z += spacing) {
+            // Off the grid, so the trees don't stand in rows.
+            const float spotX = x + 0.7f * spacing * (unit(rng) - 0.5f);
+            const float spotZ = z + 0.7f * spacing * (unit(rng) - 0.5f);
+
+            // Broad noise lays out the woods, and finer noise roughens their edges.
+            const glm::vec2 woods = glm::vec2(x, z) / TerrainConfig::forestSize;
+            const float wooded =
+                PerlinNoise::perlin2D(woods.x + 31.7f, woods.y + 11.3f) +
+                0.35f * PerlinNoise::perlin2D(3.8f * woods.x + 5.1f, 3.8f * woods.y + 47.9f);
+            const float forest = glm::smoothstep(
+                TerrainConfig::forestStart, TerrainConfig::forestStart + 0.12f, wooded);
+
+            const float noise = PerlinNoise::perlin2D(x * 0.05f, z * 0.05f) *
+                                std::max(forest, TerrainConfig::loneTreeShare);
             if (noise < unit(rng)) {
+                if (unit(rng) < TerrainConfig::openGroundCoverChance) {
+                    coverCount +=
+                        plant(groundCover[pickCover(rng)], spotX, spotZ, flattestCover);
+                }
                 continue;
             }
-
-            // Trees run in post-processing with every chunk loaded, so the baked map is present.
-            float height;
-            if (!Chunks.sampleBakedHeight(x, z, height)) continue;
-            if (height < DebugState::seaLevel + 1.0f) continue;  // no trees in the water
-            glm::vec3 normal = Chunks.sampleBakedNormal(x, z);
-            if (glm::dot(normal, glm::vec3(0.f, 1.f, 0.f)) < maxSlope) {
-                continue;
-            }
-
-            const TreeSpecies& species = treeSpecies[pickSpecies(rng)];
-            entt::entity treeEntity = ModelRegistry.getEntity(species.modelName, species.modelIndex);
-
-            // Trees are shifted down to patch a bug where they don't sit on the terrain surface
-            // correctly
-            InstancedMeshVertex placement{glm::vec3(x, height, z), glm::vec3(1.0f),
-                                          glm::vec3(1.0f)};
-
-            placement.position.y -= species.model->getMinCoordinates().y + groundFlushBias;
-            species.model->allInstances.push_back(placement);
-            trunks.push_back({placement.position + species.trunkOffset, species.trunkRadius,
-                              species.trunkHeight, treeEntity,
-                              static_cast<uint32_t>(species.model->allInstances.size() - 1)});
-
-            // The imposter quad is built around the model's center rather than its base.
-            placement.position += species.imposterCenterOffset;
-            species.imposterModel->allInstances.push_back(placement);
-
+            if (!plant(treeSpecies[pickTree(rng)], spotX, spotZ, 0.0f)) continue;
             treeCount++;
+
+            for (int i = 0; i < TerrainConfig::groundCoverPerTree; i++) {
+                const float angle = glm::two_pi<float>() * unit(rng);
+                const float reach = 1.2f + 6.0f * unit(rng);
+                coverCount += plant(groundCover[pickCover(rng)], spotX + reach * std::cos(angle),
+                                    spotZ + reach * std::sin(angle), flattestCover);
+            }
         }
     }
 
     TrunkGrid::replace(trunks);
-    std::cout << "Final trees size " << treeCount << std::endl;
+    std::cout << "Final trees size " << treeCount << ", ground cover " << coverCount << std::endl;
 }
 
 void TerrainAssetFactory::bakeTreeImposters() {
     for (TreeSpecies& species : treeSpecies) createTreeImposter(species);
+
+    for (TreeSpecies& species : groundCover) {
+        species.model = ModelRegistry.getInstancedModel(species.modelName, species.modelIndex);
+        entt::entity entity = ModelRegistry.getEntity(species.modelName, species.modelIndex);
+        Registry.emplace_or_replace<InstanceLOD>(entity, species.drawDistance, false);
+        if (!species.blocksMovement) continue;
+
+        const glm::vec3 min = species.model->getMinCoordinates();
+        const glm::vec3 size = species.model->getMaxCoordinates() - min;
+        species.trunkOffset = min + glm::vec3(0.5f * size.x, 0.0f, 0.5f * size.z);
+        species.trunkRadius = 0.2f * (size.x + size.z);  // a little inside its outline
+        species.trunkHeight = 0.8f * size.y;
+    }
 }
 
 // Reads the trunk's size off the bark at about waist height, where there are few branches.
@@ -236,6 +348,7 @@ void TerrainAssetFactory::measureTrunk(TreeSpecies& species) {
     std::vector<glm::vec2> bark;
     for (const InstancedMesh& mesh : species.model->meshes) {
         if (mesh.isAlphaCutout || mesh.hasAlphaMap) continue;  // leaves
+        if (mesh.material.ends_with("_thin")) continue;       // side branches
         for (const MeshVertex& vertex : mesh.vertices) {
             float height = vertex.position.y - bottom;
             if (height > 0.5f && height < 2.0f) {
@@ -329,6 +442,11 @@ void TerrainAssetFactory::createTreeImposter(TreeSpecies& species) {
     imposterModel->max[2] = 0.0f;
 
     entt::entity treeEntity = ModelRegistry.getEntity(species.modelName, species.modelIndex);
+    // models.json lists the close-up models after the plain ones, in the same order.
+    const int closeUpIndex =
+        species.modelIndex + static_cast<int>(std::ranges::count(treeSpecies, species.modelName,
+                                                                 &TreeSpecies::modelName));
+    species.closeUpModel = ModelRegistry.getInstancedModel(species.modelName, closeUpIndex);
 
     if (Registry.all_of<InstanceLOD>(treeEntity) &&
         Registry.all_of<InstancedRenderable>(treeEntity)) {
@@ -337,7 +455,11 @@ void TerrainAssetFactory::createTreeImposter(TreeSpecies& species) {
                "Skipping adding new ones."
             << std::endl;
     } else {
-        Registry.emplace<InstanceLOD>(treeEntity, TerrainConfig::treeImposterDistanceLOD, false);
+        Registry.emplace<InstanceLOD>(treeEntity, TerrainConfig::treeImposterDistanceLOD, false,
+                                      TerrainConfig::treeCloseUpDistance);
+        entt::entity closeUp = ModelRegistry.getEntity(species.modelName, closeUpIndex);
+        Registry.emplace<InstanceLOD>(closeUp, TerrainConfig::treeCloseUpDistance, false);
+        Registry.emplace<CloseUpTree>(closeUp, treeEntity);
         Registry.emplace<ShadowImposter>(treeEntity, imposterModel, center, boundingRadius,
                                          baker.gridRes);
 

@@ -69,21 +69,11 @@ void Model::destructMesh() {
 }
 
 glm::vec3 Model::getMaxCoordinates() {
-    float* temp = new float[3];
-    temp[0] = max[0];
-    temp[1] = max[1];
-    temp[2] = max[2];
-
-    return glm::vec3(temp[0], temp[1], temp[2]);
+    return glm::vec3(max[0], max[1], max[2]);
 }
 
 glm::vec3 Model::getMinCoordinates() {
-    float* temp = new float[3];
-    temp[0] = min[0];
-    temp[1] = min[1];
-    temp[2] = min[2];
-
-    return glm::vec3(temp[0], temp[1], temp[2]);
+    return glm::vec3(min[0], min[1], min[2]);
 }
 
 void Model::createMesh(std::vector<MeshVertex>& vertices, std::vector<unsigned int>& indices,

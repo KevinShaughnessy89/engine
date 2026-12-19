@@ -4,6 +4,7 @@ layout(location = 0) in vec3 position;  // quad-local, already scaled to boundin
 layout(location = 1) in vec2 inTexCoords;
 layout(location = 2) in vec3 instancePosition;
 layout(location = 3) in float size;
+layout(location = 6) in float rotation;
 
 uniform mat4 view;
 uniform mat4 projection;
@@ -14,6 +15,7 @@ out vec3 FragPos;
 out vec3 Normal;
 out vec2 TexCoords;
 flat out vec3 InstancePos;
+flat out float Rotation;
 
 void main() {
     // Same cylindrical billboard as imposterModel.vert -- the card has no real surface
@@ -36,6 +38,7 @@ void main() {
     Normal = normalize(mat3(view) * forward);
     TexCoords = inTexCoords;
     InstancePos = instancePosition;
+    Rotation = rotation;
 
     gl_Position = projection * viewPosition;
 }

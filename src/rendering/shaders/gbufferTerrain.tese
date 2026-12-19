@@ -1,6 +1,6 @@
 #version 460 core
 
-#include "groundDetail.glsl"
+#include "snowyGround.glsl"
 
 layout(triangles, fractional_odd_spacing, ccw) in;
 
@@ -36,7 +36,8 @@ void main() {
     // Same precomputed normal as terrain.tese -- see that file for the derivation.
     vec3 geometricNormal = normalAt(worldXZ);
 
-    worldPosition.xyz += detailOffset(worldPosition.xyz, geometricNormal);
+    worldPosition.xyz +=
+        snowyGroundOffset(worldPosition.xyz, geometricNormal, worldTexelSize / 64.0);
 
     vec4 viewPosition = view * worldPosition;
 

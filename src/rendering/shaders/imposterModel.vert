@@ -4,6 +4,7 @@ layout(location = 0) in vec3 position;  // quad-local, already scaled to boundin
 layout(location = 1) in vec2 inTexCoords;
 layout(location = 2) in vec3 instancePosition;
 layout(location = 3) in float size;
+layout(location = 6) in float rotation;
 layout(location = 4) in vec3 color;
 
 uniform mat4 view;
@@ -12,6 +13,7 @@ uniform vec3 viewPos;
 
 out vec2 TexCoords;
 flat out vec3 InstancePos;
+flat out float Rotation;
 out vec3 TintColor;
 // The card has no real surface normal (it's a flat billboard). The camera-facing direction is
 // used for the card's orientation, but a real canopy's leaf normals are scattered across a
@@ -35,6 +37,7 @@ void main() {
 
     TexCoords = inTexCoords;
     InstancePos = instancePosition;
+    Rotation = rotation;
     TintColor = color;
     Normal = normalize(mix(forward, up, 0.5));
 

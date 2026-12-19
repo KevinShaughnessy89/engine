@@ -23,7 +23,11 @@ void init();
 void update(double deltaTime);
 void loadSound(const std::string& name, const std::string& filename, bool is3D = false,
                bool isLooping = false);
-void playSound(const std::string& name);
+void playSound(const std::string& name, float volume = 1.0f, float pitch = 1.0f,
+               unsigned int startMs = 0);
 void stopSound(const std::string& name);
+// Keeps a looping sound going at this volume, with no audible seam; call every frame.
+void setLoopVolume(const std::string& name, float volume);
+void setPaused(bool paused);
 void cleanup();
 };  // namespace AudioController

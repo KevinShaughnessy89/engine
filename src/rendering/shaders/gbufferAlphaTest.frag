@@ -15,11 +15,8 @@ void main() {
     // overlapping/intersecting cards instead of the actual cutout leaf shape.
     if (texture(textureDiffuse, TexCoords).a < 0.5) discard;
 
-    // Same backface flip as instancedModel.frag -- Normal is whatever the vertex shader
-    // computed for the front face; without this, double-sided cards write the wrong (inward-
-    // facing) normal for their backface pixels, which points ssao.frag's sample hemisphere into
-    // the surface instead of away from it and self-occludes almost every sample.
-    vec3 normal = gl_FrontFacing ? Normal : -Normal;
+    // A normal facing away would point ssao.frag's samples into the surface, occluding them all.
+    vec3 normal = dot(Normal, FragPos) > 0.0 ? -Normal : Normal;
 
     gPosition = vec4(FragPos, 1.0);
     gNormal = vec4(normal, 1.0);

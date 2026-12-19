@@ -13,8 +13,8 @@ class SunHelper {
     static float distance;
 
     // 0 to 1 through the day: 0 is midnight, 0.5 is noon.
-    inline static float timeOfDay = 0.4f;
-    static constexpr float dayDuration = 200.0f;  // seconds for a full day/night cycle
+    inline static float timeOfDay = 0.3f;
+    static constexpr float dayDuration = 500.0f;  // seconds for a full day/night cycle
 
     static void advanceTime(float deltaTime) {
         timeOfDay = std::fmod(timeOfDay + deltaTime / dayDuration, 1.0f);

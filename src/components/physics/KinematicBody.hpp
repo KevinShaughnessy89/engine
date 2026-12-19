@@ -3,7 +3,6 @@
 #include "components/collision/ShapeData.hpp"
 
 enum class MovementState { RUN, WALK };
-enum class MovementDirection { NONE, FORWARD, BACKWARD, LEFT, RIGHT };
 
 // Movement/collision state for anything driven directly by input rather than force integration
 // (the player character's body) -- position, grounding, and the collider used to resolve against
@@ -19,10 +18,9 @@ struct KinematicBody {
                        // pitch; written by MovementController::setYaw, except in FREE mode
     glm::vec3 deltaPos{0.0f};  // per-frame requested movement; written by MovementController,
                                // consumed and reset by KinematicController::update
-    MovementDirection movementDirection =
-        MovementDirection::NONE;  // set by MovementController's
-                                  // move* functions, selects Walk/Run clip direction; consumed
-                                  // and reset by CharacterController::update
+    glm::ivec2 moveInput{0};       // held keys, x right and y forward; rebuilt by MovementController
+    float travelYaw = 0.0f;        // radians the body is turned from the camera to move diagonally
+    float travelYawTarget = 0.0f;  // set by CharacterController, eased by KinematicController
     MovementState movementState = MovementState::RUN;
 
     float speed = 16000.0f / 3.0f;
@@ -36,7 +34,7 @@ struct KinematicBody {
     bool jumpRequested = false;  // set by MovementController, consumed by CharacterController
     bool isGrounded = false;
     bool wasGrounded = false;
-    bool leftFootContact = false;
+    bool leftFootContact = false;  // set by CharacterController::checkFootStep
     bool rightFootContact = false;
     bool leftFootContactPrevious = false;
     bool rightFootContactPrevious = false;

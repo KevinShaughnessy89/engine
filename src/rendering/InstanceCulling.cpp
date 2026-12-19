@@ -1,5 +1,6 @@
 #include "rendering/InstanceCulling.hpp"
 
+#include "components/rendering/CloseUpTree.hpp"
 #include "components/rendering/TerrainTreeImposter.hpp"
 #include "core/Core.hpp"
 
@@ -19,5 +20,6 @@ InstanceBounds::InstanceBounds(InstancedModel& model) {
 
 entt::entity instanceGridKey(entt::entity entity) {
     if (const auto* imposter = Registry.try_get<TerrainTreeImposter>(entity)) return imposter->tree;
+    if (const auto* closeUp = Registry.try_get<CloseUpTree>(entity)) return closeUp->tree;
     return entity;
 }

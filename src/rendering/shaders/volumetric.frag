@@ -1,4 +1,5 @@
 #version 420 core
+#include "mist.glsl"
 #include "shadows.glsl"
 #include "spotLights.glsl"
 
@@ -20,6 +21,7 @@ uniform float maxDistance;
 uniform int stepCount;
 uniform float anisotropy;   // Henyey-Greenstein g for the sun: above 0 favors looking toward it
 uniform float spotScattering;
+uniform float mistScattering;  // share of what the mist blocks that lights it up instead
 
 const float PI = 3.14159265;
 
@@ -83,9 +85,9 @@ void main() {
             incoming += radiance * spotScattering / (4.0 * PI) * spotLit(spotLights[j], position);
         }
 
-        float stepDensity = density * dt;
-        scattered += transmittance * incoming * stepDensity;
-        transmittance *= exp(-stepDensity);
+        float mist = mistAt(position.y);
+        scattered += transmittance * incoming * (density + mist * mistScattering) * dt;
+        transmittance *= exp(-(density + mist) * dt);
     }
     FragColor = vec4(scattered, 1.0);
 }

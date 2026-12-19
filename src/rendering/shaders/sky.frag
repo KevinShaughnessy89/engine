@@ -1,11 +1,15 @@
 #version 420 core
+
+#include "weather.glsl"
+
 out vec4 FragColor;
 
 in vec3 worldPosition;
 
 uniform vec3 sunPosition;
 uniform float time;
-uniform bool skyOnly;  // set while capturing the sky for lighting
+uniform bool skyOnly;  // set while capturing the sky into skyMap
+uniform samplerCube skyMap;  // the captured sky in rgb, the air's share of its light in alpha
 
 const float starScale = 150.0;    // higher gives smaller, more numerous stars
 const float starDensity = 0.015;  // share of cells holding a star
@@ -26,7 +30,9 @@ const int viewSteps = 16;
 const int lightSteps = 6;
 
 // Cloud layer, drawn flat but shaded to look rounded.
-const float cloudCover = 0.5;         // 0 is clear, 1 is overcast
+const float clearCloudCover = 0.5;    // 0 is no clouds, 1 is no gaps
+const float overcastCloudCover = 0.95;
+const float overcastBrightness = 0.4;  // the flat grey behind the clouds, by day
 const float cloudSpeed = 0.01;
 const float cloudHeight = 3000.0;     // meters, for the sunlight that reaches the clouds
 const float cloudBrightness = 2.0;
@@ -153,7 +159,7 @@ vec3 atmosphere(vec3 direction, vec3 sunDirection, out vec3 airLight) {
 vec4 shadeClouds(vec3 direction, vec3 sunDirection, vec3 airLight) {
     float elevation = direction.y;
     vec2 uv = direction.xz / (elevation + 0.15) * 1.5 + time * cloudSpeed * vec2(1.0, 0.4);
-    float edge = 1.0 - cloudCover;
+    float edge = 1.0 - mix(clearCloudCover, overcastCloudCover, overcast);
     float coverage = fbm(uv, 5);
     float density = smoothstep(edge, edge + 0.15, coverage);
     if (density <= 0.0) return vec4(0.0);
@@ -188,16 +194,16 @@ vec4 shadeClouds(vec3 direction, vec3 sunDirection, vec3 airLight) {
     // Light scatters forward through thin cloud, so edges near the sun shine.
     color += sunlight * henyeyGreenstein(mu, 0.7) * (1.0 - thickness) * 1.25;
 
+    color *= mix(1.0, 0.75, overcast);  // rain clouds are deep, so less light comes through
+
     float night = 1.0 - smoothstep(-0.2, -0.05, sunDirection.y);
     color += mix(vec3(0.015, 0.018, 0.03), vec3(0.05, 0.055, 0.08), light) * night;
     return vec4(color, density * smoothstep(0.02, 0.25, elevation));
 }
 
-void main() {
-    vec3 sunDirection = normalize(sunPosition);
-    vec3 direction = normalize(worldPosition);
+// The sky without clouds or stars; marching it costs too much to do for every pixel on screen.
+vec4 captureSky(vec3 direction, vec3 sunDirection) {
     float elevation = direction.y;
-
     // Below the horizon the dome shows a darkened horizon, since terrain covers most of it.
     vec3 skyDirection = normalize(vec3(direction.x, max(elevation, 0.001), direction.z));
     vec3 airLight;
@@ -207,14 +213,36 @@ void main() {
     // Faint airglow and starlight so night isn't pure black.
     skyColor += mix(vec3(0.015, 0.015, 0.04), vec3(0.005, 0.005, 0.015),
                     smoothstep(0.0, 0.5, elevation));
+    const vec3 luminance = vec3(0.2126, 0.7152, 0.0722);
+    float airShare = min(dot(airLight, luminance) / dot(skyColor, luminance), 1.0);
 
-    float night = 1.0 - smoothstep(-0.12, 0.02, sunDirection.y);
-    if (!skyOnly && night > 0.0 && elevation > 0.0) {
-        skyColor += stars(direction) * night * smoothstep(0.0, 0.15, elevation);
+    // Under solid cloud the sky is an even grey, brightest overhead, with no sign of the sun.
+    float day = smoothstep(-0.12, 0.3, sunDirection.y);
+    vec3 grey = vec3(0.92, 0.97, 1.05) * mix(0.012, overcastBrightness, day) *
+                mix(0.75, 1.0, smoothstep(0.0, 0.6, elevation)) *
+                mix(0.5, 1.0, smoothstep(-0.3, 0.0, elevation));
+    return vec4(mix(skyColor, grey, overcast), mix(airShare, 1.0, overcast));
+}
+
+void main() {
+    vec3 sunDirection = normalize(sunPosition);
+    vec3 direction = normalize(worldPosition);
+    if (skyOnly) {
+        FragColor = captureSky(direction, sunDirection);
+        return;
     }
 
-    if (!skyOnly && elevation > 0.0) {
-        vec4 clouds = shadeClouds(direction, sunDirection, airLight);
+    float elevation = direction.y;
+    vec4 captured = textureLod(skyMap, direction, 0.0);
+    vec3 skyColor = captured.rgb;
+
+    float night = 1.0 - smoothstep(-0.12, 0.02, sunDirection.y);
+    if (night > 0.0 && elevation > 0.0) {
+        skyColor += stars(direction) * night * smoothstep(0.0, 0.15, elevation) * (1.0 - overcast);
+    }
+
+    if (elevation > 0.0) {
+        vec4 clouds = shadeClouds(direction, sunDirection, captured.rgb * captured.a);
         skyColor = mix(skyColor, clouds.rgb, clouds.a);
     }
 

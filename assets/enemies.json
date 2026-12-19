@@ -1,14 +1,22 @@
 [
     {
-        "UID": "enemy_001",
-        "filepath": "null",
+        "UID": "Moose",
+        "model": "Moose",
+        "animation": "Idle",
         "health": 100,
         "position": [
+            4.0,
             0.0,
-            1.0,
-            0.0
+            -12.0
         ],
-        "inverseMass": 1.0,
-        "boundingVolume": "OBB"
+        "yawDegrees": 60,
+        "rearDegrees": 45,
+        "rearSpeed": 8,
+        "rearPivot": [
+            0.0,
+            0.0,
+            -0.5
+        ],
+        "drop": "MooseSteak"
     }
 ]

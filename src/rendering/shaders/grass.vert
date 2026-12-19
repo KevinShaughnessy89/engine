@@ -2,6 +2,8 @@
 
 #include "spotLights.glsl"
 #include "grassBlade.glsl"
+#include "groundDetail.glsl"
+#include "snowCover.glsl"
 
 // Builds one vertex of a blade from the record grassBlades.comp left for it; only shading is here.
 
@@ -9,7 +11,6 @@ out vec3 color;
 
 uniform mat4 view;
 uniform mat4 projection;
-uniform vec3 viewPos;
 
 uniform int bladeSegments;
 uniform bool fromEnd;  // simple blades are stored from the back of the buffer
@@ -38,6 +39,15 @@ void main() {
     vec3 normal = vec3(normalXZ.x, sqrt(max(0.0, 1.0 - dot(normalXZ, normalXZ))), normalXZ.y);
     vec3 side = vec3(-sin(angle), 0.0, cos(angle));
 
+    float viewDistance = distance(viewPos, root);
+    float snow = groundSnow(root.xz, normal.y, viewDistance);
+    if (snow > 0.0) {
+        // Raised snow buries blades by itself, but far off the mesh is flat, so shorten them.
+        height -= snow * snowDepth * smoothstep(DETAIL_FADE_START, DETAIL_FADE_END, viewDistance);
+        float trodden = min(snowTrailAt(root.xz).x / max(snowDepth * snow, 0.001), 1.0);
+        height = max(height * mix(1.0, 0.15, trodden), 0.02);
+    }
+
     // A quadratic Bezier curve from root to tip; the control point keeps the base upright.
     vec3 tipOffset = normalize(vec3(lean.x, 1.0, lean.y)) * height;
     vec3 control = vec3(0.0, 0.6 * height, 0.0);
@@ -58,7 +68,10 @@ void main() {
     // Far grass is shaded as plain ground, so the edge of the field blends into the terrain.
     vec3 shadingNormal = normalize(normal + 0.5 * detail * bladeNormal);
     vec3 tipTint = mix(vec3(0.95, 1.35, 0.9), vec3(1.5, 1.45, 0.8), normalSky.w);
-    vec3 albedo = colorShadow.rgb * mix(vec3(1.0), mix(vec3(0.32, 0.45, 0.35), tipTint, t), detail);
+    vec3 albedo = wetAlbedo(colorShadow.rgb) * mix(vec3(1.0), mix(vec3(0.32, 0.45, 0.35), tipTint, t), detail);
+
+    // Whole blades turn white far off, where they stand in for the ground.
+    albedo = mix(albedo, SNOW_ALBEDO, snow * mix(1.0, 0.65, detail));
 
     // Thin blades glow when the sun is behind them.
     float backlight = 0.5 * detail * t * pow(max(dot(viewDir, -lightDir), 0.0), 4.0);

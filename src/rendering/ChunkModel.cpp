@@ -131,14 +131,14 @@ void ChunkModel::initialize(int collisionChunks, int renderOnlyChunks) {
     buildSharedIndices();
 
     terrainDiffuseMapArray =
-        std::make_unique<TextureArray2D>("terrain_diffuse", 4, "textureDiffuseArray");
+        std::make_unique<TextureArray2D>("terrain_diffuse", 5, "textureDiffuseArray");
 
     terrainNormalMapArray =
-        std::make_unique<TextureDataArray2D>("terrain_normal", 4, "textureNormalArray");
+        std::make_unique<TextureDataArray2D>("terrain_normal", 5, "textureNormalArray");
 
     std::string rootPath = Config::ProjectRootDir + "/" + AssetFilePath::terrainTextures;
-    // Order must match the layer constants in terrain.frag: grass, dirt, scree, rock.
-    for (const char* layer : {"terrain", "forest", "rockyincline", "rock_wall"}) {
+    // Order must match the layer constants in terrain.frag: grass, dirt, scree, rock, snow.
+    for (const char* layer : {"terrain", "forest", "rockyincline", "rock_wall", "snow"}) {
         terrainDiffuseMapArray->loadTexture(rootPath + "/" + layer + "_diffuse.png");
         terrainNormalMapArray->loadTexture(rootPath + "/data_" + layer + "_normal.png");
     }

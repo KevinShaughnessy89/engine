@@ -8,6 +8,7 @@
 
 #include "CameraConstants.hpp"
 #include "CameraController.hpp"
+#include "SceneState.hpp"
 #include "TextureState.hpp"
 #include "UniformUpdater.hpp"
 #include "character/AnimationRenderer.hpp"
@@ -17,11 +18,16 @@
 #include "components/rendering/Renderable.hpp"
 #include "components/rendering/SunState.hpp"
 #include "rendering/WaterRenderer.hpp"
+#include "components/rendering/ViewModel.hpp"
 #include "components/rendering/ViewState.hpp"
 #include "core/Core.hpp"
 #include "core/PrecompiledHeader.hpp"
 #include "entt-main/src/entt/entt.hpp"
 #include "environment/ChunkManager.hpp"
+#include "environment/Weather.hpp"
+#include "rendering/BloodMist.hpp"
+#include "rendering/Flames.hpp"
+#include "rendering/MuzzleFlash.hpp"
 #include "rendering/ChunkModel.hpp"
 #include "rendering/DebugState.hpp"
 #include "rendering/DisplayManager.hpp"
@@ -33,6 +39,7 @@
 #include "rendering/Model.hpp"
 #include "rendering/ModelLoader.hpp"
 #include "rendering/OcclusionMapGenerator.hpp"
+#include "rendering/RainRenderer.hpp"
 #include "rendering/ShaderProgram.hpp"
 #include "rendering/ShadowState.hpp"
 
@@ -46,10 +53,7 @@ void Renderer::init() {
 
     glGenBuffers(1, &boneSSBO);
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, boneSSBO);
-    glBufferData(GL_SHADER_STORAGE_BUFFER,
-                 AnimationRenderer::MAX_ANIMATED_ENTITIES *
-                     AnimationRenderer::MAX_BONES_PER_SKELETON * sizeof(glm::mat4),
-                 nullptr, GL_DYNAMIC_DRAW);
+    // Sized each frame by AnimationRenderer::updateAnimationState to fit the skeletons in use.
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, boneSSBO);
 }
 
@@ -172,9 +176,11 @@ void Renderer::cullInstances(InstancedRenderable& renderable, entt::entity entit
                               if (distance < -sphere.radius) return;
                           }
                           if (lod) {
-                              bool isFar = glm::distance2(cameraPosition, instance.position) >=
-                                           lod->switchDistance * lod->switchDistance;
+                              const float distance2 =
+                                  glm::distance2(cameraPosition, instance.position);
+                              bool isFar = distance2 >= lod->switchDistance * lod->switchDistance;
                               if (isFar != lod->isFarVariant) return;
+                              if (distance2 < lod->nearDistance * lod->nearDistance) return;
                           }
                           visibleInstances.push_back(instance);
                       });
@@ -221,6 +227,8 @@ void Renderer::getBatches(
             // model's own static geometry
             if (t.layer == RenderLayer::Sun || t.layer == RenderLayer::Skybox) {
                 t.shouldRender = true;
+            } else if (Registry.all_of<ViewModel>(entity)) {
+                t.shouldRender = CameraController::isFirstPerson();
             } else if (shouldCull) {
                 glm::vec3 worldMin, worldMax;
                 transformAABBToWorld(UniformUpdater::calculateModelMatrix(entity),
@@ -287,6 +295,7 @@ void Renderer::renderBatches(double deltaTime) {
     // First, because the shadow and occlusion passes draw the same pose as the main one.
     AnimationRenderer::updateAnimationState(deltaTime, boneSSBO);
     Light.update();
+    RainRenderer::uploadWeather();
 
     {
         ZoneScopedN("renderBatches: sky lighting");
@@ -343,6 +352,10 @@ void Renderer::renderBatches(double deltaTime) {
         if (currentBatch.layer == RenderLayer::Weather && DebugState::showWater) {
             WaterRenderer::render(Display.getWaterShader(), *this);
         }
+        if (currentBatch.layer == RenderLayer::Weather) BloodMist::render();
+        if (currentBatch.layer == RenderLayer::Weather) Flames::render();
+        if (currentBatch.layer == RenderLayer::Weather) MuzzleFlash::render();
+        if (currentBatch.layer == RenderLayer::Weather) RainRenderer::render();
 
         ShaderProgram* shader = useShader(currentBatch.shaderType);
 
@@ -403,6 +416,16 @@ void Renderer::renderBatches(double deltaTime) {
                         GLState::setCullFace(false);
                     }
                     mesh.render(shader, TextureState::firstFreeTextureID);
+                    if (mesh.hasAlphaMap) {
+                        // Depth goes in after blending, so fog doesn't see through the leaves.
+                        GLState::setDepthMask(true);
+                        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+                        shader->setBool("depthOnly", true);
+                        mesh.render(shader, TextureState::firstFreeTextureID,
+                                    /*bindTextures=*/false);
+                        shader->setBool("depthOnly", false);
+                        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+                    }
                     if (mesh.hasAlphaMap || mesh.isAlphaCutout) {
                         GLState::setDepthMask(true);
                         GLState::setCullFace(true);
@@ -616,7 +639,15 @@ void Renderer::renderWithBlur() {
     combine();
 }
 
-// Marches each half-size pixel's view ray through the shadow maps, then blurs away the jitter.
+// For mist.glsl, which the light shafts and the final fog both read.
+static void setMistUniforms(ShaderProgram* shader) {
+    shader->setFloat("mistDensity",
+                     DebugState::mistEnabled ? 3.912f / DebugState::mistVisibility : 0.0f);
+    shader->setFloat("mistBase", DebugState::seaLevel);
+    shader->setFloat("mistHeight", DebugState::mistHeight);
+}
+
+// Marches each quarter-size pixel's view ray through the shadow maps, then blurs away the jitter.
 void Renderer::renderVolumetrics() {
     if (!DebugState::volumetricsEnabled) return;
     TracyGpuZone("volumetrics");
@@ -644,18 +675,23 @@ void Renderer::renderVolumetrics() {
     shader->setFloat("nearPlane", DisplayState::nearPlane);
     shader->setFloat("farPlane", DisplayState::farPlane);
 
-    // Same light the terrain gets: toward sun.position, at sunColor * lightStrength.
+    // Same light the terrain gets: toward sun.position, at sun.directLight().
     const SunState& sun = Registry.get<SunState>(ModelRegistry.getEntity("sun"));
     glm::vec3 sunDirection =
         glm::length(sun.position) > 0.0f ? glm::normalize(sun.position) : glm::vec3(0.0f);
     shader->setVec3("sunDirection", sunDirection);
-    shader->setVec3("sunColor", sun.sunColor * sun.lightStrength);
+    shader->setVec3("sunColor", sun.directLight());
 
-    shader->setFloat("density", DebugState::volumetricDensity);
+    // Rain and snow in the air scatter more light, which thickens the headlamp's beam.
+    const float falling = Weather::rain + Weather::snow;
+    shader->setFloat("density",
+                     DebugState::volumetricDensity * glm::mix(1.0f, 4.0f, falling));
     shader->setFloat("maxDistance", DebugState::volumetricMaxDistance);
     shader->setInt("stepCount", DebugState::volumetricSteps);
     shader->setFloat("anisotropy", DebugState::volumetricAnisotropy);
     shader->setFloat("spotScattering", DebugState::volumetricSpotScattering);
+    setMistUniforms(shader);
+    shader->setFloat("mistScattering", DebugState::mistScattering);
     drawQuad();
 
     ShaderProgram* blurShader = Display.getBlurShader();
@@ -744,7 +780,33 @@ void Renderer::combine() {
     glBindTexture(GL_TEXTURE_2D, volumetricTex[0]);
     combineShader->setInt("volumetricTex", 2);
     combineShader->setFloat("volumetricStrength", DebugState::volumetricsEnabled ? 1.0f : 0.0f);
+
+    glActiveTexture(GL_TEXTURE3);
+    glBindTexture(GL_TEXTURE_2D, sceneDepthTex);
+    combineShader->setInt("sceneDepth", 3);
+    glActiveTexture(GL_TEXTURE4);
+    glBindTexture(GL_TEXTURE_CUBE_MAP, SceneState::environmentMap);
+    combineShader->setInt("skyMap", 4);
     glActiveTexture(GL_TEXTURE0);
+
+    const ViewState& view = Registry.get<ViewState>(CameraController::activeCamera);
+    glm::mat4 viewMatrix =
+        glm::lookAtRH(view.position, view.position + view.forward, CameraConstants::WORLD_UP_AXIS);
+    combineShader->setMat3("cameraBasis", glm::transpose(glm::mat3(viewMatrix)));
+    float tanHalfFovY = std::tan(glm::radians(DisplayState::perspectiveFOV) * 0.5f);
+    combineShader->setVec2("tanHalfFov",
+                           glm::vec2(tanHalfFovY * DisplayState::aspect, tanHalfFovY));
+    combineShader->setFloat("nearPlane", DisplayState::nearPlane);
+    combineShader->setFloat("farPlane", DisplayState::farPlane);
+    combineShader->setVec3("cameraPosition", view.position);
+    setMistUniforms(combineShader);
+    combineShader->setBool("fogEnabled", DebugState::fogEnabled);
+    // Blended as powers, since visibility spans from metres to tens of kilometres.
+    const float clear = DebugState::fogVisibility;
+    combineShader->setFloat(
+        "fogVisibility",
+        clear * std::pow(std::min(Weather::rainVisibility / clear, 1.0f), Weather::rain) *
+            std::pow(std::min(Weather::snowVisibility / clear, 1.0f), Weather::snow));
 
     const SunState& sun = Registry.get<SunState>(ModelRegistry.getEntity("sun"));
     float brightness = glm::dot(sun.sunColor, glm::vec3(0.2126f, 0.7152f, 0.0722f));

@@ -4,6 +4,7 @@
 #include <tracy/Tracy.hpp>
 
 #include "character/CharacterController.hpp"
+#include "character/Vitals.hpp"
 #include "components/physics/KinematicBody.hpp"
 #include "components/rendering/CameraState.hpp"
 #include "components/rendering/ViewState.hpp"
@@ -11,7 +12,10 @@
 #include "core/Game.hpp"
 #include "environment/ChunkManager.hpp"
 #include "environment/TerrainConfig.hpp"
+#include "environment/SnowTrail.hpp"
+#include "environment/Weather.hpp"
 #include "imgui.h"
+#include "items/Campfire.hpp"
 #include "rendering/CameraController.hpp"
 #include "rendering/DebugState.hpp"
 #include "rendering/DisplayManager.hpp"
@@ -21,6 +25,7 @@
 #include "rendering/RenderLayer.hpp"
 #include "rendering/ShadowState.hpp"
 #include "rendering/sky/SunHelper.hpp"
+#include "weapon/Weapon.hpp"
 
 namespace {
 
@@ -324,6 +329,73 @@ void DebugPanel::renderDebugPanel() {
                 sun.skyColorAverage = glm::vec3(0.0f);
             }
             ImGui::EndDisabled();
+
+            ImGui::SeparatorText("Distance Fog");
+            ImGui::Checkbox("Fog Enabled", &DebugState::fogEnabled);
+            ImGui::SliderFloat("Visibility (m)", &DebugState::fogVisibility, 500.0f, 50000.0f,
+                               "%.0f", ImGuiSliderFlags_Logarithmic);
+
+            ImGui::SeparatorText("Ground Mist");
+            ImGui::Checkbox("Mist Enabled", &DebugState::mistEnabled);
+            ImGui::SliderFloat("Mist Visibility (m)", &DebugState::mistVisibility, 50.0f, 10000.0f,
+                               "%.0f", ImGuiSliderFlags_Logarithmic);
+            ImGui::SliderFloat("Mist Height (m)", &DebugState::mistHeight, 5.0f, 500.0f, "%.0f",
+                               ImGuiSliderFlags_Logarithmic);
+            ImGui::SliderFloat("Light In Mist", &DebugState::mistScattering, 0.0f, 1.0f);
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Weather")) {
+            if (ImGui::RadioButton("Sunny", Weather::type == Weather::Type::Sunny)) {
+                Weather::setType(Weather::Type::Sunny);
+            }
+            ImGui::SameLine();
+            if (ImGui::RadioButton("Rain", Weather::type == Weather::Type::Rain)) {
+                Weather::setType(Weather::Type::Rain);
+            }
+            ImGui::SameLine();
+            if (ImGui::RadioButton("Snow", Weather::type == Weather::Type::Snow)) {
+                Weather::setType(Weather::Type::Snow);
+            }
+            ImGui::Checkbox("Changes On Its Own", &Weather::changesOnItsOwn);
+            if (Weather::changesOnItsOwn) {
+                ImGui::SameLine();
+                ImGui::Text("(in %.0f s)", Weather::timeUntilChange);
+            }
+
+            // Draggable to jump ahead; the simulation carries on from wherever they are left.
+            ImGui::SeparatorText("Now");
+            ImGui::SliderFloat("Overcast", &Weather::overcast, 0.0f, 1.0f);
+            ImGui::SliderFloat("Wetness", &Weather::wetness, 0.0f, 1.0f);
+            ImGui::SliderFloat("Snow Depth (m)", &Weather::snowDepth, 0.0f, Weather::deepestSnow);
+
+            ImGui::SeparatorText("Settings");
+            ImGui::SliderFloat("Rain Strength", &Weather::rainStrength, 0.05f, 1.0f, "%.2f",
+                               ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("Snow Strength", &Weather::snowStrength, 0.05f, 1.0f, "%.2f",
+                               ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("Snow Visibility (m)", &Weather::snowVisibility, 100.0f, 20000.0f,
+                               "%.0f",
+                               ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("Rain Volume", &Weather::rainVolume, 0.0f, 1.0f);
+            ImGui::SliderFloat("Footstep Volume", &CharacterController::footstepVolume, 0.0f,
+                               1.0f);
+            ImGui::SliderFloat("Snow Volume", &Weather::snowVolume, 0.0f, 1.0f);
+            ImGui::SliderFloat("Snowfall (m/min)", &Weather::snowfallRate, 0.01f, 1.0f, "%.2f",
+                               ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("Snow Melt (m/min)", &Weather::meltRate, 0.0f, 1.0f, "%.2f",
+                               ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("Snow Drag", &SnowTrail::snowDrag, 0.0f, 0.9f, "%.2f",
+                               ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("Wind Speed (m/s)", &Weather::windSpeed, 0.0f, 12.0f);
+            ImGui::SliderFloat("Rain Visibility (m)", &Weather::rainVisibility, 200.0f, 20000.0f,
+                               "%.0f",
+                               ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("Cloud Transition (s)", &Weather::transitionTime, 1.0f, 120.0f,
+                               "%.0f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("Wetting Time (s)", &Weather::wettingTime, 1.0f, 300.0f, "%.0f",
+                               ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("Drying Time (s)", &Weather::dryingTime, 1.0f, 600.0f, "%.0f",
+                               ImGuiSliderFlags_AlwaysClamp);
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Terrain")) {
@@ -529,6 +601,8 @@ void DebugPanel::renderDebugPanel() {
             CameraState& camState = Registry.get<CameraState>(CameraController::activeCamera);
             ImGui::Text("Camera Mode: %s",
                         cameraModeToString(camState.cameraMode));
+            bool freeLook = camState.cameraMode == CameraMode::FREE;
+            if (ImGui::Checkbox("Free Look", &freeLook)) CameraController::setFreeLook(freeLook);
             ImGui::Text("Camera Position: (%.2f, %.2f, %.2f)", view.position.x, view.position.y,
                         view.position.z);
             ImGui::DragFloat("Free Camera Speed", &view.speed, 1.0f, 0.0f, 2000.0f);
@@ -564,6 +638,36 @@ void DebugPanel::renderDebugPanel() {
                 Display.updateProjectionMatrices((int)DisplayState::screenWidth,
                                                  (int)DisplayState::screenHeight);
             }
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Player")) {
+            auto& vitals = Registry.get<Vitals>(CharacterController::activeCharacter);
+            ImGui::Checkbox("Hunger Enabled", &Vitals::hungerEnabled);
+            ImGui::SliderFloat("Health", &vitals.health, 0.0f, Vitals::maxHealth, "%.0f",
+                               ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("Hunger", &vitals.hunger, 0.0f, Vitals::maxHunger, "%.0f%%",
+                               ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("Hunger Fill Time (s)", &Vitals::hungerFillTime, 10.0f, 3600.0f,
+                               "%.0f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("Starvation Damage (per s)", &Vitals::starvationDamage, 0.0f, 20.0f);
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Campfire")) {
+            ImGui::ColorEdit3("Light Color", &Campfire::lightColor.x);
+            ImGui::SliderFloat("Light Intensity", &Campfire::lightIntensity, 0.0f, 100.0f);
+            ImGui::SliderFloat("Light Range (m)", &Campfire::lightRange, 1.0f, 100.0f);
+            ImGui::SliderFloat("Flicker", &Campfire::flicker, 0.0f, 1.0f);
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Weapon")) {
+            ImGui::DragFloat3("Offset (m)", &Weapon::offset.x, 0.005f, -2.0f, 2.0f, "%.3f");
+            ImGui::SliderFloat("Length (m)", &Weapon::length, 0.1f, 2.0f);
+            ImGui::SliderFloat("Fire Interval (s)", &Weapon::fireInterval, 0.02f, 1.0f);
+            ImGui::SliderFloat("Damage", &Weapon::damage, 1.0f, 200.0f, "%.0f");
+            ImGui::SliderFloat("Range (m)", &Weapon::range, 10.0f, 2000.0f);
+            ImGui::SliderFloat("Recoil Distance (m)", &Weapon::recoilDistance, 0.0f, 0.2f);
+            ImGui::SliderFloat("Recoil Pitch (degrees)", &Weapon::recoilPitchDegrees, 0.0f, 30.0f);
+            ImGui::SliderFloat("Recoil Speed", &Weapon::recoilSpeed, 5.0f, 60.0f);
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Stats")) {

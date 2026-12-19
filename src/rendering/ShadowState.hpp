@@ -37,7 +37,9 @@ inline float normalOffsetTexels = 1.5f;
 inline float cascadeBlendFraction = 0.1f;
 // The shadows' sun direction only follows the sun once it has turned this far, to stop texel crawl.
 inline float sunDirectionStepDegrees = 0.2f;
-inline glm::vec3 shadowSunDirection{0.0f};  // the direction the cascades were last rendered from
+// Cascades past the first cover this much extra, so they can be reused while the camera moves.
+inline float cascadeReuseMargin = 0.1f;
+inline glm::vec3 shadowSunDirection{0.0f};  // the direction cascades are now rendered from
 inline GLuint shadowTextureArray;
 inline GLuint cascadeUBO;
 // Fixed unit well past any per-entity material sampler count, so it never collides with

@@ -32,5 +32,6 @@ class ImageBasedLighting {
 
     GLuint captureFBO = 0, cubeVAO = 0, cubeVBO = 0;
     SunState capturedSun;
+    float capturedOvercast = 0.0f;
     int nextStep = refreshStepCount;  // refreshStepCount means no refresh is under way
 };

@@ -10,14 +10,14 @@ layout(location = 0) out vec4 FragColor;
 
 uniform float screenWidth;
 uniform float screenHeight;
-uniform vec3 samples[32];
+uniform vec3 samples[16];
 uniform mat4 projection;
 
 const float radius = 1.0;
 const float bias = 0.05;
 const float aoStrength = 1.5;
 
-const int kernelSize = 32;
+const int kernelSize = 16;  // must match generateKernel in OcclusionMapGenerator.cpp
 
 void main() {
     vec3 fragPos = texture(gPosition, TexCoords).xyz;

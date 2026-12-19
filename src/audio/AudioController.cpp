@@ -49,12 +49,17 @@ void AudioController::loadSound(const std::string& name, const std::string& file
     soundMap[name] = Sound{name, sound, is3D, isLooping};
 }
 
-void AudioController::playSound(const std::string& name) {
+void AudioController::playSound(const std::string& name, float volume, float pitch,
+                                unsigned int startMs) {
     auto it = soundMap.find(name);
     if (it != soundMap.end()) {
         FMOD::Channel* channel = nullptr;
-        system->playSound(it->second.soundPtr, nullptr, false, &channel);
+        system->playSound(it->second.soundPtr, nullptr, true, &channel);
         if (channel) {
+            channel->setVolume(volume);
+            channel->setPitch(pitch);
+            channel->setPosition(startMs, FMOD_TIMEUNIT_MS);
+            channel->setPaused(false);
             it->second.activeChannels.push_back(channel);
         }
     }
@@ -68,6 +73,50 @@ void AudioController::stopSound(const std::string& name) {
         if (ch) ch->stop();
     }
     it->second.activeChannels.clear();
+}
+
+void AudioController::setLoopVolume(const std::string& name, float volume) {
+    auto it = soundMap.find(name);
+    if (it == soundMap.end()) return;
+    Sound& sound = it->second;
+
+    unsigned int length = 0;
+    sound.soundPtr->getLength(&length, FMOD_TIMEUNIT_MS);
+    if (length == 0) return;
+
+    if (volume <= 0.0f) {
+        if (!sound.activeChannels.empty()) stopSound(name);
+        return;
+    }
+
+    // Two copies half a length apart, each silent as it wraps, so the other covers its seam.
+    if (sound.activeChannels.empty()) {
+        for (unsigned int copy = 0; copy < 2; copy++) {
+            FMOD::Channel* channel = nullptr;
+            system->playSound(sound.soundPtr, nullptr, true, &channel);
+            if (!channel) continue;
+            channel->setPriority(0);  // never dropped to make room for gunshots
+            channel->setVolume(0.0f);
+            channel->setPosition(copy * length / 2, FMOD_TIMEUNIT_MS);
+            channel->setPaused(false);
+            sound.activeChannels.push_back(channel);
+        }
+    }
+    for (FMOD::Channel* channel : sound.activeChannels) {
+        unsigned int position = 0;
+        channel->getPosition(&position, FMOD_TIMEUNIT_MS);
+        // Half a length apart these are a sine and a cosine, so the loudness stays even.
+        float progress = static_cast<float>(position) / static_cast<float>(length);
+        channel->setVolume(volume * std::abs(std::sin(progress * 3.14159265f)));
+    }
+}
+
+void AudioController::setPaused(bool paused) {
+    if (!system) return;
+    FMOD::ChannelGroup* master = nullptr;
+    system->getMasterChannelGroup(&master);
+    if (master) master->setPaused(paused);
+    system->update();  // the world's own update, which normally does this, stops while paused
 }
 
 void AudioController::cleanup() {

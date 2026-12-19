@@ -7,17 +7,23 @@
 #include "Config.hpp"
 #include "Core.hpp"
 #include "FrameCounter.hpp"
+#include "ai/Enemy.hpp"
+#include "ai/EnemyManager.hpp"
 #include "audio/AudioController.hpp"
 #include "character/CharacterController.hpp"
+#include "character/Vitals.hpp"
 #include "collision/CollisionManager.hpp"
+#include "components/collision/HitBox.hpp"
 #include "components/collision/ShapeData.hpp"
 #include "components/environment/SkyState.hpp"
 #include "components/physics/JustCreated.hpp"
 #include "components/physics/KinematicBody.hpp"
 #include "components/rendering/CameraState.hpp"
 #include "components/rendering/InstancedRenderable.hpp"
+#include "components/rendering/PointLightSource.hpp"
 #include "components/rendering/Renderable.hpp"
 #include "components/rendering/SunState.hpp"
+#include "components/rendering/ViewModel.hpp"
 #include "components/rendering/ViewState.hpp"
 #include "core/Config.hpp"
 #include "core/InputHandler.hpp"
@@ -30,22 +36,32 @@
 #include "environment/EnvironmentManager.hpp"
 #include "gui/MainMenu.hpp"
 #include "imgui.h"
+#include "items/Campfire.hpp"
+#include "items/Inventory.hpp"
+#include "items/ItemManager.hpp"
 #include "physics/PhysicsManager.hpp"
 #include "physics/ProjectileManager.hpp"
+#include "rendering/BloodMist.hpp"
 #include "rendering/CameraController.hpp"
 #include "rendering/DebugState.hpp"
 #include "rendering/DisplayManager.hpp"
 #include "rendering/DisplayState.hpp"
+#include "rendering/Flames.hpp"
 #include "rendering/KinematicController.hpp"
 #include "rendering/LightManager.hpp"
 #include "rendering/ModelLoader.hpp"
+#include "rendering/RainRenderer.hpp"
 #include "rendering/ResourceManager.hpp"
 #include "rendering/ShapeUpdater.hpp"
 #include "rendering/TextureManager.hpp"
 #include "rendering/sky/SunHelper.hpp"
 
+// Declared by hand to keep windows.h and its macros out of this file.
+extern "C" __declspec(dllimport) void __stdcall DisableProcessWindowsGhosting();
+
 GameState Game::state = GameState::MAIN_MENU;
 bool Game::showDebugPanel = false;
+bool Game::showInventory = false;
 FixedRateClock* Game::clock120 = nullptr;
 FixedRateClock* Game::clock240 = nullptr;
 bool Game::paused = false;
@@ -54,6 +70,7 @@ bool Game::stepRequested = false;
 void Game::setPaused(bool shouldPause) {
     if (paused == shouldPause) return;
     paused = shouldPause;
+    AudioController::setPaused(paused);
     // Same stop()/start() pattern ChunkManager::regenerateTerrain() uses to keep the
     // physics/collision worker threads from ticking against state the debug panel is inspecting.
     if (paused) {
@@ -187,6 +204,7 @@ bool Game::init() {
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     glfwWindowHint(GLFW_DEPTH_BITS, 24);  // request a 24-bit depth buffer
     glfwWindowHint(GLFW_OPENGL_DEBUG_CONTEXT, GL_TRUE);
+    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);  // shown once the splash is ready, so no white flash
 
     std::cout << "Creating GLFW window...\n";
     this->window =
@@ -253,18 +271,42 @@ bool Game::init() {
     glfwGetFramebufferSize(window, &framebufferWidth, &framebufferHeight);
     glEnable(GL_POLYGON_OFFSET_FILL);
     glPolygonOffset(1.0, 1.0);
+    mainMenu.init(window);
+    // Otherwise Windows whites out the splash when an init step takes over 5 seconds.
+    DisableProcessWindowsGhosting();
+    mainMenu.renderEntrySplash(0.0f);
+    glfwShowWindow(window);
+    mainMenu.renderEntrySplash(0.05f);
     // Initialize core system
     std::cout << glCheckError() << std::endl;
     // MODULES
     Modules.registerModule(&Textures, "TextureManager");
     // AUDIO
     AudioController::init();
-    AudioController::loadSound(
-        "ambient", Config::ProjectRootDir + "/" + AssetFilePath::audioFiles + "peter_gundry1.mp3",
-        false, true);
-    AudioController::playSound("ambient");
+    AudioController::loadSound("rifleShot", Config::ProjectRootDir + "/" +
+                                                AssetFilePath::audioFiles +
+                                                "blaster-rifle-shot-1.wav");
+    AudioController::loadSound("wilhelmScream", Config::ProjectRootDir + "/" +
+                                                   AssetFilePath::audioFiles +
+                                                   "wilhelm-scream.ogg");
+    AudioController::loadSound("rain",
+                               Config::ProjectRootDir + "/" + AssetFilePath::audioFiles +
+                                   "liecio-calming-rain-257596.mp3",
+                               /*is3D=*/false, /*isLooping=*/true);
+    AudioController::loadSound("snow",
+                               Config::ProjectRootDir + "/" + AssetFilePath::audioFiles +
+                                   "dragon-studio-winter-landscape-447500.mp3",
+                               /*is3D=*/false, /*isLooping=*/true);
+    for (const std::string surface : {"grass", "gravel", "puddle", "snow", "water"}) {
+        const std::string path = Config::ProjectRootDir + "/" + AssetFilePath::audioFiles +
+                                 "footsteps/" + surface;
+        AudioController::loadSound(surface + "StepLeft", path + "_1.ogg");
+        AudioController::loadSound(surface + "StepRight", path + "_2.ogg");
+    }
+    mainMenu.renderEntrySplash(0.1f);
     // DISPLAY
     Display.loadShaders();
+    mainMenu.renderEntrySplash(0.35f);
     Display.setAspectValues(framebufferWidth, framebufferHeight);
     // Register clock callbacks
     clock120 = new FixedRateClock(120);
@@ -286,8 +328,11 @@ bool Game::init() {
     Input.addKeyObserver(&systemCore->systemKeyBinder);
     Input.addKeyObserver(&systemCore->headlamp);
     Input.addKeyObserver(&Projectiles);
+    Input.addKeyObserver(&Enemies);
+    Input.addKeyObserver(&Items);
     Input.addMouseObserver(&Projectiles);
     Input.addMouseObserver(&systemCore->movementController);
+    Input.addMouseObserver(&systemCore->weapon);
 
     // ASSET MANAGEMENT
 
@@ -299,38 +344,53 @@ bool Game::init() {
     //  m_ResourceManager.buildEnvironmentRegistry(m_EnvironmentManager);
     CameraController::init();
     Physics.init();
-    // WINDOW AND CALLBACKS
-    mainMenu.init(window);
     hud.init();
 
+    Mouse.printObservers();
+
+    std::shared_future<void> textureFuture = Modules.getReadyFuture("TextureManager");
+    textureFuture.wait();
+    mainMenu.renderEntrySplash(0.5f);
+
+    // Main context GL calls
+    Textures.loadTextures();  // Environment.init() depends on textures being done
+    Projectiles.init();
+    mainMenu.renderEntrySplash(0.6f);
+
+    Display.setRendererWindowHeight(framebufferHeight);
+    Display.setRendererWindowWidth(framebufferWidth);
+
+    ModelRegistry.loadScene(Config::ProjectRootDir + "/" + Config::ModelsPath);
+    mainMenu.renderEntrySplash(0.75f);
+
+    prewarmComponentStorage();
+
+    // Environment.init() depends on ModelRegistry.loadScene() having run
+    Environment.init();
+    mainMenu.renderEntrySplash(0.85f);
+    systemCore->characterController.init();
+    systemCore->headlamp.init();
+    systemCore->weapon.init();
+    Enemies.init();
+    Items.init();
+    Light.init();
+    RainRenderer::init();  // before Display.init(), which captures the sky using the weather
+    mainMenu.renderEntrySplash(0.95f);
+    Display.init();
+    mainMenu.renderEntrySplash(1.0f);
+
+    // WINDOW CALLBACKS: last, as the splash polls events and these reach systems that need init.
     glfwSetWindowUserPointer(window, &Input);
     glfwSetKeyCallback(window, Input.keyboard_callback_);
     glfwSetCursorPosCallback(window, Input.mouseCursor_callback_);
     glfwSetMouseButtonCallback(window, Input.mouseButton_callback_);
     glfwSetWindowFocusCallback(window, focus_callback);
     glfwSetFramebufferSizeCallback(window, framebuffer_size_callback);
-    Mouse.printObservers();
-
-    std::shared_future<void> textureFuture = Modules.getReadyFuture("TextureManager");
-    textureFuture.wait();
-
-    // Main context GL calls
-    Textures.loadTextures();  // Environment.init() depends on textures being done
-    Projectiles.init();
-
-    Display.setRendererWindowHeight(framebufferHeight);
-    Display.setRendererWindowWidth(framebufferWidth);
-
-    ModelRegistry.loadScene(Config::ProjectRootDir + "/" + Config::ModelsPath);
-
-    prewarmComponentStorage();
-
-    // Environment.init() depends on ModelRegistry.loadScene() having run
-    Environment.init();
-    systemCore->characterController.init();
-    systemCore->headlamp.init();
-    Light.init();
-    Display.init();
+    int currentWidth, currentHeight;
+    glfwGetFramebufferSize(window, &currentWidth, &currentHeight);
+    if (currentWidth != framebufferWidth || currentHeight != framebufferHeight) {
+        framebuffer_size_callback(window, currentWidth, currentHeight);
+    }
 
     return true;
 }
@@ -358,6 +418,14 @@ void Game::prewarmComponentStorage() {
     Registry.storage<JustCreated>();
     Registry.storage<ChunkRenderable>();
     Registry.storage<ViewState>();
+    Registry.storage<ViewModel>();
+    Registry.storage<HitBox>();
+    Registry.storage<Enemy>();
+    Registry.storage<ItemPickup>();
+    Registry.storage<Inventory>();
+    Registry.storage<Vitals>();
+    Registry.storage<Campfire>();
+    Registry.storage<PointLightSource>();
 }
 
 void Game::runMainMenu() {
@@ -398,10 +466,17 @@ void Game::updateWorldState(double deltaTime, double currentTime) {
             // After the body moves, so the camera doesn't trail the character by a frame.
             CameraController::updatePosition();
         }
+        systemCore->characterController.checkFootStep();
+        systemCore->characterController.updateVitals(static_cast<float>(deltaTime));
+        systemCore->weapon.update(static_cast<float>(deltaTime));
     }
     {
         ZoneScopedN("updateWorldState: Chunks.update");
         Chunks.update();
+        Enemies.update(static_cast<float>(deltaTime));
+        Items.update(static_cast<float>(deltaTime));
+        BloodMist::update(static_cast<float>(deltaTime));
+        Flames::update(static_cast<float>(deltaTime));
     }
     {
         ZoneScopedN("updateWorldState: Environment.update");
@@ -496,12 +571,10 @@ void Game::run() {
         updateMainThread(deltaTime, currentTime);
         {
             ZoneScopedN("Game::run: debug panel");
-            if (showDebugPanel) {
-                glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
-                debugPanel.renderDebugPanel();
-            } else {
-                glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
-            }
+            bool needsCursor = showDebugPanel || showInventory;
+            glfwSetInputMode(window, GLFW_CURSOR,
+                             needsCursor ? GLFW_CURSOR_NORMAL : GLFW_CURSOR_DISABLED);
+            if (showDebugPanel) debugPanel.renderDebugPanel();
             debugPanel.renderOverlay();
         }
         double now = glfwGetTime();

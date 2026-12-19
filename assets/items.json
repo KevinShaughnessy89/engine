@@ -1,0 +1,27 @@
+[
+    {
+        "UID": "FireStarter",
+        "name": "Fire Starter",
+        "model": "FireStarter",
+        "icon": "fire_starter_icon",
+        "maxStack": 1,
+        "startingCount": 1,
+        "startsFires": true
+    },
+    {
+        "UID": "MooseSteak",
+        "name": "Raw Moose Steak",
+        "model": "MooseSteak",
+        "icon": "moose_steak_icon",
+        "maxStack": 10,
+        "cooksInto": "CookedMooseSteak"
+    },
+    {
+        "UID": "CookedMooseSteak",
+        "name": "Cooked Moose Steak",
+        "model": "MooseSteak",
+        "icon": "cooked_moose_steak_icon",
+        "maxStack": 10,
+        "hungerRestored": 80
+    }
+]

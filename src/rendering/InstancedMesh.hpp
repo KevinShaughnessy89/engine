@@ -31,7 +31,7 @@ class InstancedMesh : public Mesh {
 
     GLuint instancedVBO = 0;
     GLuint instancedVAO = 0;
-    int maxInstances = 100000;
+    size_t instanceCapacity = 1024;  // grows to fit what's uploaded
     std::string material;
     bool hasNormalMap = false;
     bool hasAlphaMap = false;

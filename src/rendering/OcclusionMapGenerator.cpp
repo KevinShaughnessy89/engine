@@ -8,6 +8,7 @@
 #include "DisplayState.hpp"
 #include "components/rendering/ChunkRenderable.hpp"
 #include "components/rendering/Renderable.hpp"
+#include "components/rendering/ViewModel.hpp"
 #include "core/Core.hpp"
 #include "core/PrecompiledHeader.hpp"
 #include "entt-main/src/entt/entity/entity.hpp"
@@ -133,14 +134,14 @@ void OcclusionMapGenerator::generateKernel() {
     std::uniform_real_distribution<float> randomFloats(0.0, 1.0);
     std::default_random_engine generator;  // has no seed, will produce identical results each time
 
-    for (unsigned int i = 0; i < 32; i++) {
+    for (unsigned int i = 0; i < 16; i++) {  // must match kernelSize in ssao.frag
         glm::vec3 sample(randomFloats(generator) * 2.0f - 1.0f,
                          randomFloats(generator) * 2.0f - 1.0f, randomFloats(generator));
         sample = glm::normalize(sample);
         sample *= randomFloats(generator);
 
         // ease in curve, use for LOD
-        float scale = float(i) / 32.0f;
+        float scale = float(i) / 16.0f;
         scale = glm::mix(0.1f, 1.0f, scale * scale);
         sample *= scale;
 
@@ -197,6 +198,7 @@ void OcclusionMapGenerator::generateOcclusionMap() {
     auto renderableView = Registry.view<Renderable>();
     for (auto entity : renderableView) {
         if (entity == hiddenEntity) continue;
+        if (Registry.all_of<ViewModel>(entity) && !CameraController::isFirstPerson()) continue;
         auto& renderable = renderableView.get<Renderable>(entity);
         if (renderable.layer == RenderLayer::Skybox || renderable.layer == RenderLayer::Sun)
             continue;

@@ -150,20 +150,27 @@ void main() {
     vec2 jitter = (vec2(random(seed), random(seed)) - 0.5) * spacing;
     vec2 rootXZ = (vec2(tile.tile) + inTile) * tile.tileSize + jitter;
 
+    // Cheap tests first, with room for the bumps, which can still move the root.
+    vec3 root = vec3(rootXZ.x, groundHeight(rootXZ), rootXZ.y);
+    if (outsideFrustum(root + vec3(0.0, 0.5 * MAX_HEIGHT, 0.0), MAX_HEIGHT + DETAIL_HEIGHT)) return;
+    float rank = (float(blade) + 0.5) / float(tile.bladesPerTile);
+    float nearestDistance = max(distance(viewPos, root) - DETAIL_HEIGHT, 0.01);
+    if (nearestDistance > maxDistance ||
+        rank >= pow(fullDensityDistance / nearestDistance, densityFalloff))
+        return;
+
     float skyVisibility;
     vec3 normal = groundNormal(rootXZ, skyVisibility);
     float noise = coverNoise(rootXZ);
     float cover = grassAmount(noisySlope(normal, noise), noise);
     if (random(seed) >= cover) return;
 
-    vec3 root = vec3(rootXZ.x, groundHeight(rootXZ), rootXZ.y);
     root += detailOffset(root, normal);
     if (root.y < seaLevel || random(seed) < shoreAmount(root.xz, root.y - seaLevel)) return;
 
     // Blades past the density for this distance shrink away instead of popping.
     float viewDistance = distance(viewPos, root);
     float density = min(1.0, pow(fullDensityDistance / viewDistance, densityFalloff));
-    float rank = (float(blade) + 0.5) / float(tile.bladesPerTile);
     float growth = (1.0 - smoothstep(0.8 * density, density, rank)) *
                    (1.0 - smoothstep(0.7 * maxDistance, maxDistance, viewDistance));
 

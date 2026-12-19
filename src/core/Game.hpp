@@ -32,6 +32,7 @@ class Game : public KeyObserver {
     GLenum glCheckError_(const char* file, int line);
     static GameState state;
     static bool showDebugPanel;
+    static bool showInventory;
     MainMenu mainMenu;
     DebugPanel debugPanel;
     HUD hud;

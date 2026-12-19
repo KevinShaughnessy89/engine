@@ -25,6 +25,7 @@ uniform float screenWidth;
 uniform float screenHeight;
 uniform bool useAlphaMap;
 uniform bool isAlphaCutout;
+uniform bool depthOnly;  // records where blended leaves are, without shading them
 
 void main() {
     vec4 texColor = texture(textureDiffuse, TexCoords);
@@ -32,6 +33,12 @@ void main() {
     float alpha = 1.0;
     if (useAlphaMap) {
         alpha = texture(textureAlpha, TexCoords).r;
+        if (depthOnly) {
+            if (alpha < 0.3) discard;  // low, since distant leaves blur toward transparent
+            FragColor = vec4(0.0);
+            return;
+        }
+        if (alpha < 0.004) discard;  // blends to nothing, so skip lighting it
     } else {
         if (texColor.a < 0.1) {
             discard;
@@ -43,7 +50,8 @@ void main() {
     vec3 B = normalize(Bitangent);
     // Double-sided geometry (e.g. cross-card foliage) needs this regardless of whether a normal
     // map is present, or the backface just reuses the frontface's normal and reads as unlit.
-    if (!gl_FrontFacing) {
+    // Leaf cards carry their whole clump's normal, which is the same from either side.
+    if (!gl_FrontFacing && !isAlphaCutout) {
         N = -N;
         B = -B;  // flip bitangent too, which keeps TBN a proper right-handed basis
     }
@@ -55,6 +63,11 @@ void main() {
     float roughness = roughnessFactor;
     if (useRoughnessMap) roughness *= texture(textureRoughness, TexCoords).g;
     Surface surface = makeSurface(norm, texColor.rgb, roughness, 0.0);
+    wetSurface(surface, 1.0);
+    // Leaf cards face every way but stand for a whole clump, so even upright ones catch some.
+    float snowHeld = useAlphaMap || isAlphaCutout ? 0.7 * smoothstep(-0.5, 0.8, norm.y)
+                                                  : smoothstep(0.3, 0.7, norm.y);
+    snowSurface(surface, snowCover * snowHeld);
 
     vec3 viewDir = normalize(viewPos - FragPos);
     vec3 lightDir = normalize(sunPosition);

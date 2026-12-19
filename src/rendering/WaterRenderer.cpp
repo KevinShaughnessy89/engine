@@ -84,7 +84,7 @@ void render(ShaderProgram* shader, const Renderer& renderer) {
     shader->setFloat("halfExtent", 0.7f * DisplayState::farPlane);
     shader->setFloat("time", static_cast<float>(glfwGetTime()));
     shader->setVec3("sunPosition", sun.position);
-    shader->setVec3("lightColor", sun.sunColor * sun.lightStrength);
+    shader->setVec3("lightColor", sun.directLight());
     shader->setVec3("topColor", sun.topColor);
     shader->setVec3("horizonColor", sun.horizonColor);
     shader->setVec3("bottomColor", sun.bottomColor);

@@ -7,8 +7,11 @@
 #include "CameraController.hpp"
 #include "rendering/InstanceCulling.hpp"
 #include "components/rendering/AnimationState.hpp"
+#include "components/rendering/ViewModel.hpp"
 #include "components/rendering/ViewState.hpp"
 #include "components/rendering/ChunkRenderable.hpp"
+#include "components/rendering/CloseUpTree.hpp"
+#include "components/rendering/InstanceLOD.hpp"
 #include "components/rendering/InstancedRenderable.hpp"
 #include "components/rendering/Renderable.hpp"
 #include "components/rendering/ShadowImposter.hpp"
@@ -47,6 +50,15 @@ std::vector<float> computeCascadeSplits(int shadowCascadeCount, float nearPlane,
     return splits;
 }
 
+// What each cascade's map was last drawn for; a zero radius means it holds nothing yet.
+struct DrawnCascade {
+    glm::vec3 center{0.0f};
+    glm::vec3 lightDir{0.0f};
+    float radius = 0.0f;
+    bool redraw = false;  // whether this frame draws it again
+};
+std::array<DrawnCascade, CascadeData::maxCascades> drawnCascades;
+
 // Trees shadow only the near cascades; the last one is left to the distant hills.
 int treeCascadeCount() { return std::max(1, ShadowState::shadowCascadeCount - 1); }
 
@@ -75,6 +87,8 @@ std::vector<ModelCaster> collectModelCasters() {
     for (auto [entity, renderable] : Registry.view<Renderable>().each()) {
         if (renderable.layer == RenderLayer::Skybox || renderable.layer == RenderLayer::Sun)
             continue;
+        // It floats at the camera, where it would block the headlamp.
+        if (Registry.all_of<ViewModel>(entity)) continue;
         glm::vec3 localMin = renderable.model->getMinCoordinates();
         glm::vec3 localMax = renderable.model->getMaxCoordinates();
         bool bounded = true;
@@ -141,7 +155,9 @@ std::vector<InstancedCaster> collectInstancedCasters() {
     ZoneScoped;
     std::vector<InstancedCaster> casters;
 
-    const int cascadeCount = treeCascadeCount();
+    // Nothing past the last cascade being redrawn needs instances this frame.
+    int cascadeCount = treeCascadeCount();
+    while (cascadeCount > 1 && !drawnCascades[cascadeCount - 1].redraw) cascadeCount--;
     std::vector<CascadeBox> boxes;
     for (int i = 0; i < cascadeCount; i++) {
         boxes.emplace_back(ShadowMapGenerator::lightSpaceMatrices[i]);
@@ -173,9 +189,14 @@ std::vector<InstancedCaster> collectInstancedCasters() {
 
     for (auto [entity, renderable] : Registry.view<InstancedRenderable>().each()) {
         if (!castsInstancedShadow(renderable.layer)) continue;
+        if (Registry.all_of<CloseUpTree>(entity)) continue;  // its plainer model casts for it
 
         InstancedModel* model = renderable.model;
         const auto* imposter = Registry.try_get<ShadowImposter>(entity);
+        // Ground cover isn't drawn past its range, so its shadow shouldn't be either.
+        const auto* lod = Registry.try_get<InstanceLOD>(entity);
+        const float casterRange = lod && !imposter ? lod->switchDistance
+                                                   : std::numeric_limits<float>::infinity();
 
         for (int i = 0; i < cascadeCount; i++) {
             nearby[i].clear();
@@ -183,12 +204,12 @@ std::vector<InstancedCaster> collectInstancedCasters() {
         }
         restrictInstances(entity, *model, footprint,
                           [&](const InstancedMeshVertex& instance, const InstanceSphere& sphere) {
+                              float distance = glm::distance(cameraPosition, instance.position);
+                              if (distance >= casterRange) return;
                               int first = 0;
                               while (first < cascadeCount && !boxes[first].reaches(sphere)) first++;
                               if (first == cascadeCount) return;
-                              bool isNear =
-                                  !imposter ||
-                                  glm::distance(cameraPosition, instance.position) < lodDistance;
+                              bool isNear = !imposter || distance < lodDistance;
                               (isNear ? nearby : distant)[first].push_back(instance);
                           });
 
@@ -306,6 +327,7 @@ void drawSpotCasters(const ShadowMapGenerator::SpotShadowCaster& caster, const S
     static std::vector<InstancedMeshVertex> instances;  // reused to avoid reallocating
     for (auto [entity, renderable] : Registry.view<InstancedRenderable>().each()) {
         if (!castsInstancedShadow(renderable.layer)) continue;
+        if (Registry.all_of<CloseUpTree>(entity)) continue;
 
         instances.clear();
         restrictInstances(entity, *renderable.model, reach,
@@ -331,6 +353,7 @@ void init() {
 }
 
 void initializeShadowMap() {
+    drawnCascades = {};
     glGenFramebuffers(1, &ShadowState::shadowMapFBO);
 
     glGenTextures(1, &ShadowState::shadowTextureArray);
@@ -389,10 +412,14 @@ void setCascadeCount(int count) {
 }
 
 void computeLightSpaceMatrices() {
-    lightSpaceMatrices.clear();  // rebuilt every frame
     CascadeData& data = ShadowState::cascadeData;
     auto packed = [](glm::vec4* values, int i) -> float& { return values[i / 4][i % 4]; };
     const int count = ShadowState::shadowCascadeCount;
+    lightSpaceMatrices.resize(count);  // keeps the matrices of cascades that aren't redrawn
+
+    // The nearest cascade is redrawn every frame; the others take turns, one a frame.
+    static int frame = 0;
+    const int cascadeTurn = 1 + frame++ % std::max(1, count - 1);
 
     const ViewState& view = Registry.get<ViewState>(CameraController::activeCamera);
     const SunState& sunState = Registry.get<SunState>(ModelRegistry.getEntity("sun"));
@@ -428,10 +455,24 @@ void computeLightSpaceMatrices() {
             std::min(sliceFar, 0.5f * (sliceNear + sliceFar) * (1.0f + cornerSlope));
         float radius = std::sqrt((sliceFar - centerDepth) * (sliceFar - centerDepth) +
                                  sliceFar * sliceFar * cornerSlope);
+        const float spare = i == 0 ? 0.0f : radius * ShadowState::cascadeReuseMargin;
+        radius += spare;
         float texel = 2.0f * radius / ShadowState::shadowMapSize;
 
         // Snapping the center to whole texels across the light stops edges shimmering as you walk.
         glm::vec3 sceneCenter = view.position + glm::normalize(view.forward) * centerDepth;
+        DrawnCascade& drawn = drawnCascades[i];
+        // Redrawn early once the view leaves the area it covers, or the sun jumps.
+        const bool stillCovers = drawn.radius == radius &&
+                                 glm::distance(sceneCenter, drawn.center) <= spare &&
+                                 glm::dot(lightDir, drawn.lightDir) > std::cos(glm::radians(1.0f));
+        drawn.redraw = i == 0 || i == cascadeTurn || !stillCovers;
+        if (drawn.redraw) {
+            drawn.center = sceneCenter;
+            drawn.lightDir = lightDir;
+            drawn.radius = radius;
+        }
+
         glm::vec4 center = lightAxes * glm::vec4(sceneCenter, 1.0f);
         center.x = std::floor(center.x / texel) * texel;
         center.y = std::floor(center.y / texel) * texel;
@@ -445,8 +486,9 @@ void computeLightSpaceMatrices() {
         glm::mat4 matrix =
             glm::ortho(-radius, radius, -radius, radius, margin, margin + depthSpan) * lightView;
 
-        lightSpaceMatrices.push_back(matrix);
-        data.lightSpaceMatrices[i] = matrix;
+        // A reused map must be read with the matrix it was drawn with.
+        if (drawn.redraw) lightSpaceMatrices[i] = matrix;
+        data.lightSpaceMatrices[i] = lightSpaceMatrices[i];
         packed(data.cascadeSplits, i) = sliceFar;
         // In [0,1] map depth, scaled to texels: a flat NDC bias here was worth metres of slop.
         packed(data.cascadeBiases, i) = ShadowState::cascadeBiasTexels * texel / depthSpan;
@@ -494,6 +536,7 @@ void renderShadowPass() {
     // Hills between the sun and the shadow box still block light when the sun is low.
     GLState::setDepthClamp(true);
     for (int i = 0; i < ShadowState::shadowCascadeCount; i++) {
+        if (!drawnCascades[i].redraw) continue;
         glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
                                   ShadowState::shadowTextureArray, 0, i);
         glClear(GL_DEPTH_BUFFER_BIT);  // clears only the attached layer, so once per cascade

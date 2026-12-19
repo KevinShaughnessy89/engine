@@ -28,7 +28,7 @@ class MovementController : public KeyObserver, public MouseObserver {
     void moveRight(double deltaTime);
     void toggleMovementState();
     void jump();
-    void cycleCameraMode();
+    void toggleCameraPerspective();
     void setYaw(float radians);
     void setPitch(float radians);
 
@@ -40,5 +40,5 @@ class MovementController : public KeyObserver, public MouseObserver {
     void setMovementKeyBindings();
     void setKeyEventBindings();
     void applyMovement(const glm::vec3& freeVector, double deltaTime);
-    void applyDirection(MovementDirection direction);
+    void applyDirection(const glm::ivec2& direction);
 };

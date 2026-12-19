@@ -29,7 +29,7 @@ void main() {
     FragPos = viewPos.xyz;
 
     mat3 normalMatrix = transpose(inverse(mat3(view)));
-    Normal = normalMatrix * normal;
+    Normal = normalMatrix * (rot * normal);
     TexCoords = inTexCoords;
 
     gl_Position = projection * viewPos;

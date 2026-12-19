@@ -42,7 +42,7 @@ inline void forwardKinematics(SkeletonComponent& skeleton) {
     for (int id : skeleton.evaluationOrder) {
         int parentID = skeleton.bones[id].parentID;
         skeleton.modelPose[id] = parentID == -1
-                                     ? skeleton.localPose[id]
+                                     ? skeleton.rootTransform * skeleton.localPose[id]
                                      : skeleton.modelPose[parentID] * skeleton.localPose[id];
     }
 }
@@ -56,7 +56,7 @@ inline void setJointModelTransform(SkeletonComponent& skeleton, int boneID,
                                    const glm::mat4& modelTransform) {
     int parentID = skeleton.bones[boneID].parentID;
     skeleton.localPose[boneID] = parentID == -1
-                                     ? modelTransform
+                                     ? glm::inverse(skeleton.rootTransform) * modelTransform
                                      : glm::inverse(skeleton.modelPose[parentID]) * modelTransform;
 }
 

@@ -38,10 +38,11 @@ class Renderer {
     // Sky then sun first: neither writes depth, so everything after draws over them. Grass comes
     // before terrain so the ground behind it is never shaded.
     std::vector<RenderLayerConfig> renderOrder = {
-        {RenderLayer::Skybox, ShaderType::Sky},
-        {RenderLayer::Sun, ShaderType::Sun},
         {RenderLayer::Grass, ShaderType::Grass},
         {RenderLayer::Terrain, ShaderType::Terrain},
+        // After the ground, so covered sky isn't shaded; before any layer that blends over it.
+        {RenderLayer::Skybox, ShaderType::Sky},
+        {RenderLayer::Sun, ShaderType::Sun},
         {RenderLayer::Objects, ShaderType::Model},
         {RenderLayer::Animated, ShaderType::AnimatedModel},
         {RenderLayer::TreeImposters, ShaderType::ImposterModel},
@@ -83,8 +84,9 @@ class Renderer {
     int windowHeight;
     GLuint sceneDepthTex;  // a texture, not a renderbuffer, so the volumetric pass can read it
     GLuint volumetricFBO[2], volumetricTex[2];
-    int volumetricWidth() const { return std::max(1, windowWidth / 2); }
-    int volumetricHeight() const { return std::max(1, windowHeight / 2); }
+    static constexpr int volumetricDownscale = 4;
+    int volumetricWidth() const { return std::max(1, windowWidth / volumetricDownscale); }
+    int volumetricHeight() const { return std::max(1, windowHeight / volumetricDownscale); }
     GLuint quadVAO, quadVBO;
     GLuint sceneFBO, sceneTex;
     GLuint boneSSBO;

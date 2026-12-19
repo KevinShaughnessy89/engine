@@ -7,15 +7,12 @@ layout(std430, binding = 0) readonly buffer SkinBuffer {
 layout(location = 5) in ivec4 boneIDs;
 layout(location = 6) in vec4 boneWeights;
 
-uniform int skinSlot;  // negative for models without a skeleton
-
-const int MAX_BONES_PER_ENTITY = 100;
+uniform int skinSlot;  // index of this entity's first matrix, negative without a skeleton
 
 mat4 skinMatrix() {
     if (skinSlot < 0) return mat4(1.0);
-    int first = skinSlot * MAX_BONES_PER_ENTITY;
-    return boneWeights.x * skinMatrices[first + boneIDs.x] +
-           boneWeights.y * skinMatrices[first + boneIDs.y] +
-           boneWeights.z * skinMatrices[first + boneIDs.z] +
-           boneWeights.w * skinMatrices[first + boneIDs.w];
+    return boneWeights.x * skinMatrices[skinSlot + boneIDs.x] +
+           boneWeights.y * skinMatrices[skinSlot + boneIDs.y] +
+           boneWeights.z * skinMatrices[skinSlot + boneIDs.z] +
+           boneWeights.w * skinMatrices[skinSlot + boneIDs.w];
 }

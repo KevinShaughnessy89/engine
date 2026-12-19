@@ -7,6 +7,7 @@
 #include "components/rendering/AnimationState.hpp"
 #include "components/rendering/SunState.hpp"
 #include "components/rendering/TerrainTreeImposter.hpp"
+#include "components/rendering/ViewModel.hpp"
 #include "components/rendering/ViewState.hpp"
 #include "core/Core.hpp"
 #include "environment/EnvironmentState.hpp"
@@ -30,6 +31,18 @@ glm::mat4 calculateModelMatrix(entt::entity entity) {
         model = glm::translate(model, sunState.position);
         model = glm::scale(model, glm::vec3(SunHelper::radius));
         return model;
+    }
+    if (auto* viewModel = Registry.try_get<ViewModel>(entity)) {
+        const auto& view = Registry.get<ViewState>(CameraController::activeCamera);
+        float yaw = glm::radians(Registry.get<Renderable>(entity).forwardOffsetDegrees);
+        glm::vec3 offset = viewModel->offset + glm::vec3(0.0f, 0.0f, viewModel->recoilBack);
+        glm::mat4 model = glm::translate(glm::mat4(1.0f), view.position);
+        model = model * glm::mat4_cast(view.orientation);
+        model = glm::translate(model, offset);
+        model = glm::rotate(model, viewModel->recoilPitch, CameraConstants::WORLD_RIGHT_AXIS);
+        model = glm::rotate(model, yaw, CameraConstants::WORLD_UP_AXIS);
+        model = glm::scale(model, glm::vec3(viewModel->scale));
+        return glm::translate(model, -viewModel->pivot);
     }
     if (Registry.all_of<KinematicBody>(entity)) {
         auto& body = Registry.get<KinematicBody>(entity);
@@ -96,15 +109,13 @@ void updateUniforms(ShaderProgram* shader, entt::entity entity) {
             updateUniform(UniformData(UniformName::SunPosition, sunState.position), shader);
         }
         if (name == toCString(UniformName::LightColor)) {
-            updateUniform(UniformData(UniformName::LightColor,
-                                      sunState.sunColor * sunState.lightStrength),
-                          shader);
+            updateUniform(UniformData(UniformName::LightColor, sunState.directLight()), shader);
         }
         if (name == toCString(UniformName::SunColor)) {
             updateUniform(UniformData(UniformName::SunColor, sunState.sunColor), shader);
         }
         if (name == toCString(UniformName::AmbientStrength)) {
-            updateUniform(UniformData(UniformName::AmbientStrength, sunState.ambientStrength),
+            updateUniform(UniformData(UniformName::AmbientStrength, sunState.ambientLight()),
                           shader);
         }
         if (name == toCString(UniformName::Intensity)) {
@@ -188,6 +199,11 @@ void updateTextureUniform(ShaderProgram* shader, entt::entity entity) {
         glActiveTexture(GL_TEXTURE0 + SceneState::brdfLUTTextureUnit);
         glBindTexture(GL_TEXTURE_2D, SceneState::brdfLUT);
         shader->setInt(toCString(UniformName::BrdfLUT), SceneState::brdfLUTTextureUnit);
+    }
+    if (shader->uniformLocationCache.contains(toCString(UniformName::SkyMap))) {
+        glActiveTexture(GL_TEXTURE0 + SceneState::skyMapTextureUnit);
+        glBindTexture(GL_TEXTURE_CUBE_MAP, SceneState::environmentMap);
+        shader->setInt(toCString(UniformName::SkyMap), SceneState::skyMapTextureUnit);
     }
     if (shader->uniformLocationCache.contains(toCString(UniformName::SSAOBlurTexture))) {
         glActiveTexture(GL_TEXTURE0 + OcclusionMapGenerator::ssaoBlurTextureUnit);

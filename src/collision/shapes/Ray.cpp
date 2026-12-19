@@ -84,26 +84,21 @@ CollisionResult Ray::intersectTriangleStraightDown(const RayData& ray, const Tri
     return result;
 }
 
-CollisionResult Ray::intersectAABB(const glm::vec3& min, const glm::vec3& max) const {
+CollisionResult Ray::intersectAABB(const RayData& ray, const glm::vec3& min, const glm::vec3& max) {
     CollisionResult result;
 
-    // glm::vec3 invDir = 1.0f / direction;
-    // glm::vec3 t_min = (min - origin) * invDir;
-    // glm::vec3 t_max = (max - origin) * invDir;
+    glm::vec3 inverseDirection = 1.0f / ray.direction;
+    glm::vec3 toMin = (min - ray.origin) * inverseDirection;
+    glm::vec3 toMax = (max - ray.origin) * inverseDirection;
+    glm::vec3 entry = glm::min(toMin, toMax);
+    glm::vec3 exit = glm::max(toMin, toMax);
 
-    // glm::vec3 t1 = glm::min(t_min, t_max);
-    // glm::vec3 t2 = glm::max(t_min, t_max);
+    float tNear = std::max({entry.x, entry.y, entry.z});
+    float tFar = std::min({exit.x, exit.y, exit.z});
+    if (tNear > tFar || tFar < 0.0f) return result;
 
-    // float t_near = glm::max(glm::max(t1.x, t1.y), t1.z);
-    // float t_far = glm::min(glm::min(t2.x, t2.y), t2.z);
-
-    // std::cout << "Ray origin: " << glm::to_string(origin) << std::endl;
-    // std::cout << "Ray direction: " << glm::to_string(direction) << std::endl;
-    // std::cout << "AABB min: " << glm::to_string(min) << std::endl;
-    // std::cout << "AABB max: " << glm::to_string(max) << std::endl;
-    // std::cout << "t_near: " << t_near << ", t_far: " << t_far << std::endl;
-
-    // result->collided = t_near <= t_far && t_far > 0;
-
+    result.collided = true;
+    result.t = std::max(tNear, 0.0f);  // 0 when the ray starts inside the box
+    result.contactPoint.position = ray.origin + ray.direction * result.t;
     return result;
 }

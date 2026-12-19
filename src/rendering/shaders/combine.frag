@@ -1,13 +1,24 @@
 #version 420 core
+#include "mist.glsl"
+
 out vec4 FragColor;
 in vec2 TexCoords;
 
 uniform sampler2D sceneTex;
 uniform sampler2D bloomBlur;  // blurred bright light in rgb, blurred sun mask in alpha
-uniform sampler2D volumetricTex;  // light scattered by the air, at half size
+uniform sampler2D volumetricTex;  // light scattered by the air, at quarter size
 uniform float volumetricStrength;
 uniform vec3 sunGlowColor;
 uniform float bloomStrength;
+uniform sampler2D sceneDepth;
+uniform samplerCube skyMap;   // the sky without clouds or stars
+uniform mat3 cameraBasis;     // view space to world space
+uniform vec3 cameraPosition;
+uniform vec2 tanHalfFov;      // x horizontal, y vertical
+uniform float nearPlane;
+uniform float farPlane;
+uniform bool fogEnabled;
+uniform float fogVisibility;  // metres at which 2% of a surface's own color is left
 uniform float time;
 
 const int TONEMAP_ACES = 0;
@@ -61,16 +72,41 @@ vec3 bloomAt(vec2 uv) {
     return bloom.rgb * bloomStrength + bloom.a * sunGlowColor;
 }
 
+// Fades distant surfaces into the sky behind them, and anything behind mist into the horizon.
+vec3 applyFog(vec3 color, vec2 uv) {
+    float depth = texture(sceneDepth, uv).r;
+    bool isSky = depth >= 1.0;
+    bool hazy = fogEnabled && !isSky;  // the sky already includes the haze in front of it
+    if (!hazy && mistDensity <= 0.0) return color;
+
+    float viewDepth = 2.0 * nearPlane * farPlane /
+                      (farPlane + nearPlane - (depth * 2.0 - 1.0) * (farPlane - nearPlane));
+    vec3 viewRay = vec3((uv * 2.0 - 1.0) * tanHalfFov, -1.0);
+    float rayLength = viewDepth * length(viewRay);
+    vec3 direction = normalize(cameraBasis * viewRay);
+    float opticalDepth = mistAlongRay(cameraPosition, direction, rayLength);
+    float relativeDistance = rayLength / fogVisibility;
+    // Squared, which keeps nearby things clear.
+    if (hazy) opticalDepth += 3.912 * relativeDistance * relativeDistance;
+    float remaining = exp(-opticalDepth);
+
+    // The sky map darkens below the horizon, so rays toward the ground take the horizon's color.
+    direction.y = max(direction.y, 0.01);
+    return mix(textureLod(skyMap, direction, 0.0).rgb, color, remaining);
+}
+
 void main() {
     vec2 uv = TexCoords;
 
     // 1. Chromatic aberration - re-sample scene+bloom per channel at offset UVs
     vec3 hdrColor;
-    hdrColor.r = texture(sceneTex, uv + vec2(aberrationAmount, 0.0)).r +
-                 bloomAt(uv + vec2(aberrationAmount, 0.0)).r;
-    hdrColor.g = texture(sceneTex, uv).g + bloomAt(uv).g;
-    hdrColor.b = texture(sceneTex, uv - vec2(aberrationAmount, 0.0)).b +
-                 bloomAt(uv - vec2(aberrationAmount, 0.0)).b;
+    hdrColor.r = texture(sceneTex, uv + vec2(aberrationAmount, 0.0)).r;
+    hdrColor.g = texture(sceneTex, uv).g;
+    hdrColor.b = texture(sceneTex, uv - vec2(aberrationAmount, 0.0)).b;
+    hdrColor = applyFog(hdrColor, uv);
+    hdrColor.r += bloomAt(uv + vec2(aberrationAmount, 0.0)).r;
+    hdrColor.g += bloomAt(uv).g;
+    hdrColor.b += bloomAt(uv - vec2(aberrationAmount, 0.0)).b;
     hdrColor += texture(volumetricTex, uv).rgb * volumetricStrength;
 
     // 2. Vignette - darken edges

@@ -2,6 +2,7 @@
 
 #include "character/AnimationRenderer.hpp"
 #include "components/rendering/BoneAttachment.hpp"
+#include "components/rendering/PointLightSource.hpp"
 #include "components/rendering/SpotLightSource.hpp"
 #include "components/rendering/ViewState.hpp"
 #include "core/Core.hpp"
@@ -13,7 +14,7 @@ namespace {
 struct GpuSpotLight {
     glm::vec4 positionRange;    // xyz position, w range
     glm::vec4 direction;        // xyz unit direction the light points, w shadow map layer or -1
-    glm::vec4 intensity;        // rgb color * intensity
+    glm::vec4 intensity;        // rgb color * intensity, w squared radius of the source
     glm::vec4 cone;             // cos(inner), cos(outer), 1 / (cos(inner) - cos(outer)), falloff
 };
 
@@ -49,7 +50,8 @@ void LightManager::update() {
     struct Candidate {
         float distanceSq;
         entt::entity entity;
-        const SpotLightSource* light;
+        const SpotLightSource* light;  // null for a point light
+        const PointLightSource* point;
         int shadowIndex = -1;
     };
     std::vector<Candidate> candidates;
@@ -58,22 +60,24 @@ void LightManager::update() {
     for (auto [entity, light] : Registry.view<SpotLightSource>().each()) {
         if (!light.enabled) continue;
         glm::vec3 offset = light.position - eye;
-        candidates.push_back({glm::dot(offset, offset), entity, &light});
+        candidates.push_back({glm::dot(offset, offset), entity, &light, nullptr});
+    }
+    for (auto [entity, point] : Registry.view<PointLightSource>().each()) {
+        if (!point.enabled) continue;
+        glm::vec3 offset = point.position - eye;
+        candidates.push_back({glm::dot(offset, offset), entity, nullptr, &point});
     }
 
-    // Past the cap, the lights nearest the camera win.
-    if (candidates.size() > maxSpotLights) {
-        std::partial_sort(candidates.begin(), candidates.begin() + maxSpotLights, candidates.end(),
-                          [](const Candidate& a, const Candidate& b) {
-                              return a.distanceSq < b.distanceSq;
-                          });
-        candidates.resize(maxSpotLights);
-    }
+    // Nearest the camera first: those win past the cap, and grass is lit by only the first few.
+    std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) {
+        return a.distanceSq < b.distanceSq;
+    });
+    if (candidates.size() > maxSpotLights) candidates.resize(maxSpotLights);
 
     // Past the shadow cap, the casting lights nearest the camera win.
     std::vector<Candidate*> casting;
     for (Candidate& candidate : candidates) {
-        if (candidate.light->castsShadow) casting.push_back(&candidate);
+        if (candidate.light && candidate.light->castsShadow) casting.push_back(&candidate);
     }
     std::sort(casting.begin(), casting.end(), [](const Candidate* a, const Candidate* b) {
         return a->distanceSq < b->distanceSq;
@@ -93,6 +97,15 @@ void LightManager::update() {
     GpuSpotLightBlock block;
     block.count = static_cast<int>(candidates.size());
     for (int i = 0; i < block.count; i++) {
+        if (const PointLightSource* point = candidates[i].point) {
+            block.lights[i].positionRange = glm::vec4(point->position, point->range);
+            block.lights[i].direction = glm::vec4(0.0f, -1.0f, 0.0f, -1.0f);
+            block.lights[i].intensity = glm::vec4(point->color * point->intensity,
+                                                  point->sourceRadius * point->sourceRadius);
+            // A cone whose outer cosine no direction can reach, so every direction is fully lit.
+            block.lights[i].cone = glm::vec4(-1.0f, -2.0f, 1.0f, 1.0f);
+            continue;
+        }
         const SpotLightSource& light = *candidates[i].light;
         block.lights[i].positionRange = glm::vec4(light.position, light.range);
         block.lights[i].direction = glm::vec4(glm::normalize(light.direction),

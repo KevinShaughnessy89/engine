@@ -82,6 +82,8 @@ void main() {
         surface = makeSurface(norm, albedo, roughness, metalness);
     }
 
+    wetSurface(surface, 1.0);
+
     vec3 viewDir = normalize(viewPos - FragPos);
     float ssao = texture(ssaoBlurTexture, gl_FragCoord.xy / vec2(screenWidth, screenHeight)).r;
 

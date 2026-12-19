@@ -53,8 +53,8 @@ void restrictInstances(entt::entity entity, InstancedModel& model, const GroundR
     // The grid answers local areas; a species it lacks, or an area taking in most of it, is scanned.
     entt::entity key = instanceGridKey(entity);
     auto trunks = TrunkGrid::current();
-    // A trunk's base sits within a radius of its sphere's center (trees are unscaled).
-    float slack = 2.0f * bounds.radius;
+    // A trunk's base sits within a radius of its sphere's center.
+    float slack = 2.0f * bounds.radius * model.largestInstance;
     const size_t count = model.allInstances.size();
     bool answered = key != entt::null && trunks &&
                     trunks->forEachInstanceInRect(key, area.min - slack, area.max + slack,

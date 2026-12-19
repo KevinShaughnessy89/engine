@@ -13,4 +13,10 @@ struct SunState {
     float ambientStrength = 0.0f;
     float time = 0.0f;
     float elevation = 0.0f;
+    // Set by Weather, apart from the values above so the debug panel's edits survive the weather.
+    float cloudDimming = 1.0f;  // share of direct sunlight that gets through the clouds
+    float cloudAmbient = 1.0f;  // boost to sky light, since clouds spread the sun across the sky
+
+    glm::vec3 directLight() const { return sunColor * lightStrength * cloudDimming; }
+    float ambientLight() const { return ambientStrength * cloudAmbient; }
 };

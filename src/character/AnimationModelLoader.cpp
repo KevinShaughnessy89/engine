@@ -33,6 +33,8 @@ glm::mat4 AssimpToGlm(const aiMatrix4x4 aiMatrix) {
 std::vector<BoneWeightData> tempBoneData;
 std::unordered_map<std::string, int> boneNameToID;
 std::vector<glm::mat4> boneOffsets;
+glm::mat4 skinnedMeshToModel(1.0f);
+glm::mat4 aboveRootBone(1.0f);
 const int MAX_BONES_PER_VERTEX = 4;
 int numVertices;
 std::vector<BoneInfo> skeleton;
@@ -70,7 +72,51 @@ void clear() {
     tempBoneData.clear();
     boneNameToID.clear();
     boneOffsets.clear();
+    skinnedMeshToModel = glm::mat4(1.0f);
+    aboveRootBone = glm::mat4(1.0f);
 }
+
+void registerBones(const aiScene* scene) {
+    for (unsigned int m = 0; m < scene->mNumMeshes; m++) {
+        for (unsigned int b = 0; b < scene->mMeshes[m]->mNumBones; b++) {
+            const aiBone* bone = scene->mMeshes[m]->mBones[b];
+            auto [it, isNew] = boneNameToID.try_emplace(stripMaximoBullshit(bone->mName.C_Str()),
+                                                        static_cast<int>(boneOffsets.size()));
+            if (isNew) boneOffsets.push_back(AssimpToGlm(bone->mOffsetMatrix));
+        }
+    }
+
+    std::vector<std::pair<const aiNode*, glm::mat4>> pending = {
+        {scene->mRootNode, glm::mat4(1.0f)}};
+    while (!boneOffsets.empty() && !pending.empty()) {
+        auto [node, parentTransform] = pending.back();
+        pending.pop_back();
+        glm::mat4 transform = parentTransform * AssimpToGlm(node->mTransformation);
+        int boneID = findBone(node);
+        if (boneID != -1) {
+            aboveRootBone = parentTransform;
+            skinnedMeshToModel = transform * boneOffsets[boneID];
+            break;
+        }
+        for (unsigned int i = 0; i < node->mNumChildren; i++) {
+            pending.push_back({node->mChildren[i], transform});
+        }
+    }
+
+    glm::mat4 modelToMesh = glm::inverse(skinnedMeshToModel);
+    for (glm::mat4& offset : boneOffsets) offset = offset * modelToMesh;
+}
+
+int findBone(const aiNode* node) {
+    auto it = boneNameToID.find(stripMaximoBullshit(node->mName.C_Str()));
+    return it == boneNameToID.end() ? -1 : it->second;
+}
+
+glm::mat4 bindTransform(int boneID) { return glm::inverse(boneOffsets[boneID]); }
+
+const glm::mat4& meshToModel() { return skinnedMeshToModel; }
+
+const glm::mat4& rootTransform() { return aboveRootBone; }
 
 void prepareNewMesh() {
     tempBoneData.clear();

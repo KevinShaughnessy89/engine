@@ -5,6 +5,7 @@
 #include "entt-main/src/entt/entt.hpp"
 #include "rendering/KinematicController.hpp"
 #include "rendering/MovementController.hpp"
+#include "weapon/Weapon.hpp"
 
 class CollisionManager;
 class EnvironmentManager;
@@ -21,6 +22,7 @@ class DisplayManager;
 class TextureManager;
 class ModuleManager;
 class EnemyManager;
+class ItemManager;
 class WorldObjects;
 class CommandBuffer;
 class TriangleManager;
@@ -38,6 +40,7 @@ class Core {
     MovementController movementController;
     SystemKeyBinder systemKeyBinder;
     Headlamp headlamp;
+    Weapon weapon;
 
     static TextureManager& Textures();
     static CollisionManager& Collision();
@@ -54,6 +57,7 @@ class Core {
     static DisplayManager& Display();
     static ModuleManager& Modules();
     static EnemyManager& Enemies();
+    static ItemManager& Items();
     static CommandBuffer& Commands();
     static TriangleManager& Triangles();
     static ModelLoader& Models();
@@ -75,6 +79,7 @@ extern DisplayManager& Display;
 extern TextureManager& Textures;
 extern ModuleManager& Modules;
 extern EnemyManager& Enemies;
+extern ItemManager& Items;
 extern CommandBuffer& Commands;
 extern TriangleManager& Triangles;
 extern ModelLoader& ModelRegistry;

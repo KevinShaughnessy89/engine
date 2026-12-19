@@ -4,4 +4,5 @@
 struct InstanceLOD {
     float switchDistance = 0.0f;
     bool isFarVariant = false;
+    float nearDistance = 0.0f;  // closer than this, a more detailed model is drawn instead
 };

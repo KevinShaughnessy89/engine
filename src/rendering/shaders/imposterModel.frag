@@ -6,6 +6,7 @@ out vec4 FragColor;
 
 in vec2 TexCoords;
 flat in vec3 InstancePos;
+flat in float Rotation;
 in vec3 TintColor;
 in vec3 Normal;
 
@@ -25,7 +26,11 @@ vec2 octEncode(vec3 n) {
 void main() {
     vec3 viewDir = normalize(viewPos - InstancePos);
 
-    vec2 oct = octEncode(viewDir);  // [-1, 1]
+    // The atlas was baked around the unturned tree, so look the view up in the tree's frame.
+    float c = cos(Rotation);
+    float s = sin(Rotation);
+    vec3 treeView = vec3(c * viewDir.x + s * viewDir.z, viewDir.y, c * viewDir.z - s * viewDir.x);
+    vec2 oct = octEncode(treeView);  // [-1, 1]
     vec2 gridUV = oct * 0.5 + 0.5;  // [0, 1]
 
     // Snap to the single nearest baked tile (no cross-tile blending).
@@ -46,7 +51,9 @@ void main() {
     vec3 irradiance = texture(irradianceMap, norm).rgb;
     float NdotL = max(dot(norm, lightDir), 0.0);
 
-    vec3 albedo = texColor.rgb * TintColor;
+    vec3 albedo = wetAlbedo(texColor.rgb * TintColor);
+    // About what the real trees hold, with more toward the crown.
+    albedo = mix(albedo, SNOW_ALBEDO, snowCover * mix(0.15, 0.55, TexCoords.y));
 
     // Same Lambertian normalization (kD, /pi) as instancedModel.frag's diffuse term, so the
     // two match in brightness under identical sun/ambient conditions.

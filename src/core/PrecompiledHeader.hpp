@@ -51,6 +51,7 @@
 #include "assimp/postprocess.h"
 #include "assimp/scene.h"
 #include "core/Config.hpp"
+#include "entt-main/src/entt/entt.hpp"
 #include "rendering/AssetFilePath.hpp"
 #include "stbi/stb_image.h"
 

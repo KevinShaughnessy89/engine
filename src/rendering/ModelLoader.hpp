@@ -16,6 +16,12 @@ struct InstancedRenderable;
 class InstancedModel;
 class Texture;
 
+struct AnimationSource {
+    std::string name;
+    std::string path;
+    std::string clip;  // the one animation to take from the file; empty takes them all
+};
+
 struct ModelData {
     entt::entity entity;
     std::string name;
@@ -26,11 +32,13 @@ struct ModelData {
     ModelType modelType;
     bool mergeSiblings = false;
     bool flipUVs = true;
+    // Places each node relative to its parents, for models built from nested parts.
+    bool applyParentTransforms = false;
     // Nodes to load from a multi-model file, each as its own model in this order; empty loads all.
     std::vector<std::string> nodes;
     float forwardOffsetDegrees = 0.0f;
     std::vector<std::pair<std::string, std::string>> uniforms;
-    std::vector<std::pair<std::string, std::string>> animations;
+    std::vector<AnimationSource> animations;
 };
 
 class ModelLoader {
@@ -66,6 +74,8 @@ class ModelLoader {
     Assimp::Importer importer;
     std::unordered_map<unsigned int, size_t> materialCache;
     std::unordered_map<unsigned int, Texture*> embeddedTextures;
+    // Roughness copy of each packed texture, shared by every mesh using it.
+    std::unordered_map<Texture*, Texture*> roughnessAliases;
 
     std::vector<std::pair<std::string, std::string>> parseUniforms(const rapidjson::Value& value);
 
@@ -76,10 +86,11 @@ class ModelLoader {
 
     void loadModel(Model* model);
     template <typename ModelT>
-    void processNode(ModelT* model, aiNode* node, const aiScene* scene);
+    void processNode(ModelT* model, aiNode* node, const aiScene* scene, bool applyParentTransforms,
+                     const glm::mat4& parentTransform = glm::mat4(1.0f), int parentBoneID = -1);
     template <typename ModelT>
     void processMesh(ModelT* model, aiMesh* mesh, const aiScene* scene, const glm::mat4& transform,
-                     const glm::mat3& normalMatrix);
+                     int rigidBoneID);
     void createMesh(Model* model, std::vector<MeshVertex>& vertices,
                     std::vector<unsigned int>& indices, std::vector<Texture*>& textures,
                     std::string material, size_t materialIndex);

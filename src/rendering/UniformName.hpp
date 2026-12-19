@@ -43,6 +43,7 @@ enum class UniformName : int {
     MetalnessFactor,
     PrefilterMap,
     BrdfLUT,
+    SkyMap,
     Time,
     Count
 };
@@ -57,7 +58,7 @@ inline constexpr const char* UniformNameStrings[static_cast<int>(UniformName::Co
     "tint",            "useSpecularMap",  "useEmissiveMap",  "useDiffuseMap",    "useRoughnessMap",
     "useMetallicMap",
     "roughnessFactor", "metalnessFactor", "prefilterMap",    "brdfLUT",
-    "time"};
+    "skyMap",          "time"};
 
 inline constexpr const char* toCString(UniformName name) {
     return UniformNameStrings[static_cast<int>(name)];

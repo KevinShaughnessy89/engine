@@ -38,6 +38,11 @@ class DisplayManager {
     ShaderProgram* getVolumetricShader() { return volumetricShader; }
     ShaderProgram* getSunShader() { return sunShader; }
     ShaderProgram* getWaterShader() { return waterShader; }
+    ShaderProgram* getBloodMistShader() { return bloodMistShader; }
+    ShaderProgram* getMuzzleFlashShader() { return muzzleFlashShader; }
+    ShaderProgram* getRainShader() { return rainShader; }
+    ShaderProgram* getSnowShader() { return snowShader; }
+    ShaderProgram* getRainSplashShader() { return rainSplashShader; }
     ShaderProgram* getShadowDepthShader() { return shadowDepthShader; }
     ShaderProgram* getInstancedShadowDepthShader() { return instancedShadowDepthShader; }
     ShaderProgram* getImposterShadowDepthShader() { return imposterShadowDepthShader; }
@@ -83,6 +88,11 @@ class DisplayManager {
     ShaderProgram* volumetricShader;
     ShaderProgram* sunShader;
     ShaderProgram* waterShader;
+    ShaderProgram* bloodMistShader;
+    ShaderProgram* muzzleFlashShader;
+    ShaderProgram* rainShader;
+    ShaderProgram* rainSplashShader;
+    ShaderProgram* snowShader;
     ShaderProgram* shadowDepthShader;
     ShaderProgram* instancedShadowDepthShader;
     ShaderProgram* imposterShadowDepthShader;
