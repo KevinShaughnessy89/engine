@@ -18,6 +18,8 @@ void updateTextureUniform(ShaderProgram* shader, entt::entity entity);
 void updateNormalMapUniform(ShaderProgram* shader, InstancedMesh& mesh);
 void updateAlphaMapUniform(ShaderProgram* shader, InstancedMesh& mesh);
 void updateAlphaCutoutUniform(ShaderProgram* shader, InstancedMesh& mesh);
+// maxShare caps how many of its leaves a tree shows, however near it is.
+void updateLeafThinningUniforms(ShaderProgram* shader, InstancedMesh& mesh, float maxShare = 1.0f);
 void updateNormalMapUniform(ShaderProgram* shader, Mesh& mesh);
 void updateSpecularMapUniform(ShaderProgram* shader, Mesh& mesh);
 void updateEmissiveMapUniform(ShaderProgram* shader, Mesh& mesh);

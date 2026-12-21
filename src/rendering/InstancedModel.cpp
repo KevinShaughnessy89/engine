@@ -88,6 +88,7 @@ void InstancedModel::updateVisibleInstances(
     ZoneValue(visibleInstances.size());
     for (auto& mesh : meshes) {
         mesh.instancedBufferData = visibleInstances;
+        mesh.leafBatches.clear();  // they describe the previous list
         mesh.uploadInstanceData();
     }
 }

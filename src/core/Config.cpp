@@ -43,6 +43,7 @@ const std::string Config::instancedShadowDepthVertexPath =
     "src/rendering/shaders/instancedShadowDepth.vert";
 const std::string Config::instancedShadowDepthFragmentPath =
     "src/rendering/shaders/instancedShadowDepth.frag";
+const std::string Config::leafDepthFragmentPath = "src/rendering/shaders/leafDepth.frag";
 const std::string Config::imposterShadowDepthVertexPath =
     "src/rendering/shaders/imposterShadowDepth.vert";
 const std::string Config::imposterShadowDepthFragmentPath =

@@ -23,6 +23,17 @@
 #include "rendering/Texture.hpp"
 #include "rendering/UniformUpdater.hpp"
 
+namespace {
+// Its blur hides small detail, so the map stops growing here however large the scene is.
+int mapHeight() {
+    return std::min(DisplayState::sceneHeight(), 432);
+}
+int mapWidth() {
+    return std::max(1, static_cast<int>(mapHeight() * DisplayState::screenWidth /
+                                        DisplayState::screenHeight));
+}
+}  // namespace
+
 void OcclusionMapGenerator::init() {
     // --- G-buffer: position + normal prepass ---
     glGenFramebuffers(1, &gBufferFBO);
@@ -31,8 +42,8 @@ void OcclusionMapGenerator::init() {
     glGenTextures(1, &gPositionTexture);
     glBindTexture(GL_TEXTURE_2D, gPositionTexture);
     glObjectLabel(GL_TEXTURE, gPositionTexture, -1, "gPositionTexture");
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, DisplayState::screenWidth,
-                 DisplayState::screenHeight, 0, GL_RGBA, GL_FLOAT, nullptr);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, mapWidth(), mapHeight(), 0, GL_RGBA, GL_FLOAT,
+                 nullptr);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, gPositionTexture,
@@ -41,8 +52,8 @@ void OcclusionMapGenerator::init() {
     glGenTextures(1, &gNormalTexture);
     glBindTexture(GL_TEXTURE_2D, gNormalTexture);
     glObjectLabel(GL_TEXTURE, gNormalTexture, -1, "gNormalTexture");
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, DisplayState::screenWidth,
-                 DisplayState::screenHeight, 0, GL_RGBA, GL_FLOAT, nullptr);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, mapWidth(), mapHeight(), 0, GL_RGBA, GL_FLOAT,
+                 nullptr);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, gNormalTexture, 0);
@@ -52,8 +63,7 @@ void OcclusionMapGenerator::init() {
 
     glGenRenderbuffers(1, &gBufferDepthRBO);
     glBindRenderbuffer(GL_RENDERBUFFER, gBufferDepthRBO);
-    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT, DisplayState::screenWidth,
-                          DisplayState::screenHeight);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT, mapWidth(), mapHeight());
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER,
                               gBufferDepthRBO);
 
@@ -64,8 +74,7 @@ void OcclusionMapGenerator::init() {
     glGenTextures(1, &ssaoRawTexture);
     glBindTexture(GL_TEXTURE_2D, ssaoRawTexture);
     glObjectLabel(GL_TEXTURE, ssaoRawTexture, -1, "ssaoRawTexture");
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RED, DisplayState::screenWidth, DisplayState::screenHeight, 0,
-                 GL_RED, GL_FLOAT, nullptr);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RED, mapWidth(), mapHeight(), 0, GL_RED, GL_FLOAT, nullptr);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, ssaoRawTexture, 0);
@@ -77,10 +86,11 @@ void OcclusionMapGenerator::init() {
     glGenTextures(1, &ssaoBlurTexture);
     glBindTexture(GL_TEXTURE_2D, ssaoBlurTexture);
     glObjectLabel(GL_TEXTURE, ssaoBlurTexture, -1, "ssaoBlurTexture");
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RED, DisplayState::screenWidth, DisplayState::screenHeight, 0,
-                 GL_RED, GL_FLOAT, nullptr);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RED, mapWidth(), mapHeight(), 0, GL_RED, GL_FLOAT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, ssaoBlurTexture, 0);
 
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -110,24 +120,21 @@ void OcclusionMapGenerator::init() {
 
 void OcclusionMapGenerator::updateFramebufferSize() {
     glBindTexture(GL_TEXTURE_2D, gPositionTexture);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, DisplayState::screenWidth,
-                 DisplayState::screenHeight, 0, GL_RGBA, GL_FLOAT, nullptr);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, mapWidth(), mapHeight(), 0, GL_RGBA, GL_FLOAT,
+                 nullptr);
 
     glBindTexture(GL_TEXTURE_2D, gNormalTexture);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, DisplayState::screenWidth,
-                 DisplayState::screenHeight, 0, GL_RGBA, GL_FLOAT, nullptr);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, mapWidth(), mapHeight(), 0, GL_RGBA, GL_FLOAT,
+                 nullptr);
 
     glBindRenderbuffer(GL_RENDERBUFFER, gBufferDepthRBO);
-    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT, DisplayState::screenWidth,
-                          DisplayState::screenHeight);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT, mapWidth(), mapHeight());
 
     glBindTexture(GL_TEXTURE_2D, ssaoRawTexture);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RED, DisplayState::screenWidth, DisplayState::screenHeight, 0,
-                 GL_RED, GL_FLOAT, nullptr);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RED, mapWidth(), mapHeight(), 0, GL_RED, GL_FLOAT, nullptr);
 
     glBindTexture(GL_TEXTURE_2D, ssaoBlurTexture);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RED, DisplayState::screenWidth, DisplayState::screenHeight, 0,
-                 GL_RED, GL_FLOAT, nullptr);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RED, mapWidth(), mapHeight(), 0, GL_RED, GL_FLOAT, nullptr);
 }
 
 void OcclusionMapGenerator::generateKernel() {
@@ -167,7 +174,7 @@ void OcclusionMapGenerator::generateKernel() {
 
 void OcclusionMapGenerator::generateOcclusionMap() {
     glBindFramebuffer(GL_FRAMEBUFFER, gBufferFBO);
-    glViewport(0, 0, DisplayState::screenWidth, DisplayState::screenHeight);
+    glViewport(0, 0, mapWidth(), mapHeight());
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
     gBufferTerrainShader->use();
@@ -235,6 +242,7 @@ void OcclusionMapGenerator::generateOcclusionMap() {
                     texture->bindTexture(shader, 0);
                 }
             }
+            UniformUpdater::updateLeafThinningUniforms(shader, mesh);
             if (mesh.isAlphaCutout) GLState::setCullFace(false);
             mesh.render(shader, 0, /*bindTextures=*/false);
             if (mesh.isAlphaCutout) GLState::setCullFace(renderable.glStateFlags.cullFace);
@@ -272,6 +280,8 @@ void OcclusionMapGenerator::generateOcclusionMap() {
 
     UniformUpdater::updateUniforms(ssaoShader, entt::null);
 
+    ssaoShader->setFloat("screenWidth", static_cast<float>(mapWidth()));
+    ssaoShader->setFloat("screenHeight", static_cast<float>(mapHeight()));
     ssaoShader->setInt("gPosition", 0);
     ssaoShader->setInt("gNormal", 1);
     ssaoShader->setInt("noiseTexture", 2);

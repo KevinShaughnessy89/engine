@@ -80,6 +80,8 @@ void DisplayManager::loadShaders() {
                                                   Config::imposterShadowDepthFragmentPath);
     instancedModelShader =
         new ShaderProgram(Config::instancedModelVertexPath, Config::instancedModelFragmentPath);
+    leafDepthShader =
+        new ShaderProgram(Config::instancedModelVertexPath, Config::leafDepthFragmentPath);
     imposterModelShader =
         new ShaderProgram(Config::imposterModelVertexPath, Config::imposterModelFragmentPath);
     irradianceShader =

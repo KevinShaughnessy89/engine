@@ -372,9 +372,11 @@ void TerrainAssetFactory::measureTrunk(TreeSpecies& species) {
     species.trunkOffset = glm::vec3(center.x, bottom, center.y);
     species.trunkRadius = *median;
     species.trunkHeight = 0.6f * treeHeight;  // above that it's thin and hidden by leaves
-    std::cout << "[Trunk] " << species.modelName << " " << species.modelIndex << ": radius "
-              << species.trunkRadius << ", height " << species.trunkHeight << ", offset "
-              << species.trunkOffset << std::endl;
+    if (DebugState::debugToggle) {
+        std::cout << "[Trunk] " << species.modelName << " " << species.modelIndex << ": radius "
+                  << species.trunkRadius << ", height " << species.trunkHeight << ", offset "
+                  << species.trunkOffset << std::endl;
+    }
 }
 
 void TerrainAssetFactory::createTreeImposter(TreeSpecies& species) {
@@ -447,6 +449,64 @@ void TerrainAssetFactory::createTreeImposter(TreeSpecies& species) {
         species.modelIndex + static_cast<int>(std::ranges::count(treeSpecies, species.modelName,
                                                                  &TreeSpecies::modelName));
     species.closeUpModel = ModelRegistry.getInstancedModel(species.modelName, closeUpIndex);
+    // Thinned leaves grow past the full tree's own bounds, by about as much as the plain model's.
+    for (int axis = 0; axis < 3; axis++) {
+        species.closeUpModel->min[axis] = model->min[axis];
+        species.closeUpModel->max[axis] = model->max[axis];
+    }
+
+    // Both models draw the full tree's leaves, shuffled so that the first part of them is an even
+    // spread. Every pass then thins them with distance alike, by drawing less of the list.
+    for (InstancedMesh& leaves : species.closeUpModel->meshes) {
+        if (!leaves.isAlphaCutout || leaves.leafCards > 0) continue;
+        std::vector<size_t> order(leaves.indices.size() / 6);
+        std::iota(order.begin(), order.end(), size_t{0});
+        std::shuffle(order.begin(), order.end(), std::mt19937(species.modelIndex));
+
+        std::vector<MeshVertex> vertices;
+        std::vector<unsigned int> indices;
+        vertices.reserve(4 * order.size());
+        indices.reserve(6 * order.size());
+        bool separateCards = !order.empty();
+        for (size_t card : order) {
+            const unsigned int base = static_cast<unsigned int>(vertices.size());
+            std::vector<unsigned int> corners;
+            for (size_t i = 6 * card; i < 6 * card + 6; i++) {
+                auto corner = std::find(corners.begin(), corners.end(), leaves.indices[i]);
+                indices.push_back(base + static_cast<unsigned int>(corner - corners.begin()));
+                if (corner == corners.end()) corners.push_back(leaves.indices[i]);
+            }
+            separateCards = corners.size() == 4;
+            if (!separateCards) break;
+
+            glm::vec3 center(0.0f);
+            for (unsigned int corner : corners) {
+                center += 0.25f * glm::vec3(leaves.vertices[corner].position);
+            }
+            for (unsigned int corner : corners) {
+                vertices.push_back(leaves.vertices[corner]);
+                vertices.back().tangent = center;
+            }
+        }
+        if (!separateCards) {
+            std::cerr << "Warning: " << species.modelName << " " << species.modelIndex
+                      << " has leaves that aren't separate cards, so they won't thin out."
+                      << std::endl;
+            continue;
+        }
+
+        for (InstancedModel* target : {species.closeUpModel, species.model}) {
+            for (InstancedMesh& mesh : target->meshes) {
+                if (!mesh.isAlphaCutout) continue;
+                mesh.vertices = vertices;
+                mesh.indices = indices;
+                mesh.leafCards = static_cast<int>(order.size());
+                glDeleteBuffers(1, &mesh.instancedVBO);
+                mesh.meshSetup = false;
+                mesh.setupMesh();
+            }
+        }
+    }
 
     if (Registry.all_of<InstanceLOD>(treeEntity) &&
         Registry.all_of<InstancedRenderable>(treeEntity)) {

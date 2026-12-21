@@ -45,6 +45,7 @@ extern const std::string shadowDepthVertexPath;
 extern const std::string shadowDepthFragmentPath;
 extern const std::string instancedShadowDepthVertexPath;
 extern const std::string instancedShadowDepthFragmentPath;
+extern const std::string leafDepthFragmentPath;
 extern const std::string imposterShadowDepthVertexPath;
 extern const std::string imposterShadowDepthFragmentPath;
 extern const std::string instancedModelVertexPath;

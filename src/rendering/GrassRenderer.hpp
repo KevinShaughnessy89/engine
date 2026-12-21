@@ -8,11 +8,12 @@ class Renderer;
 
 // Draws the grass around the camera: grassBlades.comp works out each blade, grass.vert builds it.
 namespace GrassRenderer {
-inline constexpr float bladesPerSquareMeter = 400.0f;
+// Both are set live from the debug panel's Foliage tab.
+inline float bladesPerSquareMeter = 400.0f;
+inline float maxDistance = 300.0f;
 // Past fullDensityDistance, density falls off as 1 / distance^densityFalloff.
 inline constexpr float fullDensityDistance = 8.0f;
 inline constexpr float densityFalloff = 1.35f;
-inline constexpr float maxDistance = 300.0f;
 inline constexpr float simpleBladeDistance = 20.0f;  // blades are a single triangle past this
 
 // Small tiles nearby waste few blades; large ones far away keep the number of draws down.

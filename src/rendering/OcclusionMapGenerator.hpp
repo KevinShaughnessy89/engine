@@ -29,8 +29,8 @@ inline constexpr int ssaoBlurTextureUnit = 22;
 void init();
 void generateOcclusionMap();
 void generateKernel();
-// Reallocates the G-buffer + SSAO textures/renderbuffer at DisplayState::screenWidth/screenHeight
-// -- call after any change to those (e.g. on window resize), mirroring
+// Reallocates the G-buffer + SSAO textures/renderbuffer to suit DisplayState::sceneWidth/Height()
+// -- call after any change to those (window resize, render scale), mirroring
 // Renderer::updateFramebufferWindowSize() for the main scene framebuffer.
 void updateFramebufferSize();
 }  // namespace OcclusionMapGenerator

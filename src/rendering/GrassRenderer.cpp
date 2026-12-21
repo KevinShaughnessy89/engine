@@ -125,8 +125,12 @@ void render(ShaderProgram* shader, Renderer& renderer, entt::entity terrain) {
 
     std::vector<GrassTile> tiles;
     int candidates = 0;
-    collectTiles(tiles, candidates, renderer, camera, nearTileSize, 0.0f, handoverEnd, false);
-    collectTiles(tiles, candidates, renderer, camera, farTileSize, handoverStart, maxDistance, true);
+    collectTiles(tiles, candidates, renderer, camera, nearTileSize, 0.0f,
+                 std::min(handoverEnd, maxDistance), false);
+    if (maxDistance > handoverStart) {
+        collectTiles(tiles, candidates, renderer, camera, farTileSize, handoverStart, maxDistance,
+                     true);
+    }
     candidates = std::min(candidates, groupSize * maxGroups);
     if (tiles.empty() || candidates == 0) return;
     ensureBuffers(candidates);

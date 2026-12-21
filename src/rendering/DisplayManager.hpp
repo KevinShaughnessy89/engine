@@ -45,6 +45,7 @@ class DisplayManager {
     ShaderProgram* getRainSplashShader() { return rainSplashShader; }
     ShaderProgram* getShadowDepthShader() { return shadowDepthShader; }
     ShaderProgram* getInstancedShadowDepthShader() { return instancedShadowDepthShader; }
+    ShaderProgram* getLeafDepthShader() { return leafDepthShader; }
     ShaderProgram* getImposterShadowDepthShader() { return imposterShadowDepthShader; }
     ShaderProgram* getInstancedModelShader() { return instancedModelShader; }
     ShaderProgram* getImposterModelShader() { return imposterModelShader; }
@@ -95,6 +96,7 @@ class DisplayManager {
     ShaderProgram* snowShader;
     ShaderProgram* shadowDepthShader;
     ShaderProgram* instancedShadowDepthShader;
+    ShaderProgram* leafDepthShader;
     ShaderProgram* imposterShadowDepthShader;
     ShaderProgram* instancedModelShader;
     ShaderProgram* imposterModelShader;

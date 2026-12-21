@@ -1,4 +1,5 @@
 #pragma once
+#include "DisplayState.hpp"
 #include "GLState.hpp"
 #include "ImageBasedLighting.hpp"
 #include "InstancedMeshVertex.hpp"
@@ -85,20 +86,24 @@ class Renderer {
     GLuint sceneDepthTex;  // a texture, not a renderbuffer, so the volumetric pass can read it
     GLuint volumetricFBO[2], volumetricTex[2];
     static constexpr int volumetricDownscale = 4;
-    int volumetricWidth() const { return std::max(1, windowWidth / volumetricDownscale); }
-    int volumetricHeight() const { return std::max(1, windowHeight / volumetricDownscale); }
+    int volumetricWidth() const {
+        return std::max(1, DisplayState::sceneWidth() / volumetricDownscale);
+    }
+    int volumetricHeight() const {
+        return std::max(1, DisplayState::sceneHeight() / volumetricDownscale);
+    }
     GLuint quadVAO, quadVBO;
     GLuint sceneFBO, sceneTex;
     GLuint boneSSBO;
     GLuint pingpongFBO[2], pingpongTex[2];
-    // Bloom is blurred at a fraction of the window size, since it's soft anyway.
+    // Bloom is blurred at a fraction of the scene's size, since it's soft anyway.
     static constexpr int bloomDownscale = 4;
     static constexpr int bloomBlurRounds = 10;
     static constexpr float bloomThreshold = 1.5f;  // scene brightness where bloom starts
     static constexpr float bloomKnee = 0.5f;       // how far below that it eases in
     static constexpr float bloomStrength = 0.15f;  // how much of the blurred bright light is added
-    int bloomWidth() const { return std::max(1, windowWidth / bloomDownscale); }
-    int bloomHeight() const { return std::max(1, windowHeight / bloomDownscale); }
+    int bloomWidth() const { return std::max(1, DisplayState::sceneWidth() / bloomDownscale); }
+    int bloomHeight() const { return std::max(1, DisplayState::sceneHeight() / bloomDownscale); }
 
     void setCascadeCount(int count) { ShadowMapGenerator::setCascadeCount(count); }
 

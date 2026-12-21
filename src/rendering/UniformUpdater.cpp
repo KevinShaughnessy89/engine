@@ -11,6 +11,7 @@
 #include "components/rendering/ViewState.hpp"
 #include "core/Core.hpp"
 #include "environment/EnvironmentState.hpp"
+#include "environment/TerrainConfig.hpp"
 #include "rendering/CameraController.hpp"
 #include "rendering/DisplayManager.hpp"
 #include "rendering/DisplayState.hpp"
@@ -95,10 +96,13 @@ void updateUniforms(ShaderProgram* shader, entt::entity entity) {
             updateUniform(UniformData(UniformName::ViewPos, view.position), shader);
         }
         if (name == toCString(UniformName::ScreenWidth)) {
-            updateUniform(UniformData(UniformName::ScreenWidth, DisplayState::screenWidth), shader);
+            updateUniform(UniformData(UniformName::ScreenWidth,
+                                      static_cast<float>(DisplayState::sceneWidth())),
+                          shader);
         }
         if (name == toCString(UniformName::ScreenHeight)) {
-            updateUniform(UniformData(UniformName::ScreenHeight, DisplayState::screenHeight),
+            updateUniform(UniformData(UniformName::ScreenHeight,
+                                      static_cast<float>(DisplayState::sceneHeight())),
                           shader);
         }
         if (name == toCString(UniformName::Time)) {
@@ -226,6 +230,17 @@ void updateAlphaMapUniform(ShaderProgram* shader, InstancedMesh& mesh) {
 void updateAlphaCutoutUniform(ShaderProgram* shader, InstancedMesh& mesh) {
     if (!shader->uniformLocationCache.contains(toCString(UniformName::IsAlphaCutout))) return;
     updateUniform(UniformData(UniformName::IsAlphaCutout, mesh.isAlphaCutout ? 1 : 0), shader);
+}
+
+void updateLeafThinningUniforms(ShaderProgram* shader, InstancedMesh& mesh, float maxShare) {
+    if (shader->getUniformLocation("leafCards") < 0) return;
+    shader->setInt("leafCards", mesh.leafCards);
+    if (mesh.leafCards == 0) return;
+    const float minShare = static_cast<float>(InstancedMesh::minLeafCards) / mesh.leafCards;
+    shader->setVec2("leafShareRange", glm::vec2(std::min(minShare, maxShare), maxShare));
+    shader->setVec2("leafThinning", glm::vec2(TerrainConfig::leafThinningStart,
+                                              TerrainConfig::leafThinningFalloff));
+    shader->setVec3("leafEye", Registry.get<ViewState>(CameraController::activeCamera).position);
 }
 
 void updateNormalMapUniform(ShaderProgram* shader, Mesh& mesh) {

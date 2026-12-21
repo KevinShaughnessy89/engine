@@ -21,6 +21,7 @@
 #include "core/Config.hpp"
 #include "core/Core.hpp"
 #include "entt-main/src/entt/entt.hpp"
+#include "rendering/DebugState.hpp"
 #include "rendering/DisplayManager.hpp"
 #include "rendering/InstancedMesh.hpp"
 #include "rendering/InstancedModel.hpp"
@@ -459,7 +460,7 @@ void ModelLoader::createMesh(Model* model, std::vector<MeshVertex>& vertices,
     if (std::any_of(textures.begin(), textures.end(), [](Texture* t) { return t == nullptr; })) {
         std::cout << "Warning: a texture for material \"" << material << "\" is null." << std::endl;
     }
-    if (textures.empty()) {
+    if (DebugState::debugToggle && textures.empty()) {
         std::cout << "Warning: no textures resolved for material \"" << material << "\"."
                   << std::endl;
     }
@@ -477,7 +478,7 @@ void ModelLoader::createMesh(InstancedModel* model, std::vector<MeshVertex>& ver
         std::cout << "Warning: a texture for material \"" << material << "\" is null." << std::endl;
         return;
     }
-    if (textures.empty()) {
+    if (DebugState::debugToggle && textures.empty()) {
         std::cout << "Warning: no textures resolved for material \"" << material << "\"."
                   << std::endl;
     }

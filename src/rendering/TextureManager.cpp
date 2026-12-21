@@ -7,6 +7,7 @@
 #include "TextureManager.hpp"
 #include "common/log.hpp"
 #include "rendering/AssetFilePath.hpp"
+#include "rendering/DebugState.hpp"
 #include "rendering/ResourceManager.hpp"
 
 void TextureManager::doInitialization() {
@@ -140,7 +141,9 @@ void TextureManager::saveTextureData(TextureData& data, const std::string& name,
 
     size_t lastSlash = fullPath.rfind("/");
     std::string dir = fullPath.substr(0, lastSlash) + "/";
-    std::cout << "Data texture saved for " << name << std::endl;
+    if (DebugState::debugToggle) {
+        std::cout << "Data texture saved for " << name << std::endl;
+    }
 
     std::string outputPath = dir + filename;
 

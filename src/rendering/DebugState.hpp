@@ -37,6 +37,12 @@ inline float currentFPS = 0.0f;
 // Rendering tab: toggles Renderer::drawAxisLines()'s world-origin XYZ gizmo.
 inline bool showAxisGizmo = false;
 
+// Prints extra loading details to the console (textures saved, untextured materials, trunk sizes).
+inline bool debugToggle = false;
+
+// Foliage tab: draw leaves' depth first, so that only the front leaf at each pixel is lit.
+inline bool leafDepthPass = false;
+
 // Shadow tab: light shafts marched through the shadow maps (Renderer::renderVolumetrics()).
 inline bool volumetricsEnabled = true;
 inline float volumetricDensity = 0.0001f;  // share of light scattered per metre

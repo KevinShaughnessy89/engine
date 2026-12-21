@@ -46,9 +46,12 @@ struct TerrainConfig {
 
     // World-space distance beyond which a tree switches from real geometry to its billboard
     // imposter.
-    inline static float treeImposterDistanceLOD = 70.0f;
-    // Nearer than this, a tree is drawn with all its leaves.
-    inline static float treeCloseUpDistance = 18.0f;
+    inline static float treeImposterDistanceLOD = 140.0f;
+    // Nearer than this, a tree keeps all its leaves; beyond, it keeps (start / distance)^falloff.
+    inline static float leafThinningStart = 15.0f;
+    inline static float leafThinningFalloff = 1.0f;
+    // Nearer than this, a tree is drawn with all its branches.
+    inline static float treeCloseUpDistance = 36.0f;
     // World-space distance beyond which a tree's shadow is cast by a flat quad instead of its full
     // geometry; editable live from the debug panel's Shadow tab.
     inline static float treeShadowLODDistance = 100.0f;

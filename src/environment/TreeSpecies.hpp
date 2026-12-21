@@ -18,7 +18,7 @@ struct TreeSpecies {
     bool liesAlongSlope = false;
 
     InstancedModel* model = nullptr;
-    InstancedModel* closeUpModel = nullptr;  // has all its leaves
+    InstancedModel* closeUpModel = nullptr;  // has all its branches
     InstancedModel* imposterModel = nullptr;
     glm::vec3 trunkOffset{0.0f};  // model origin to the foot of the trunk
     float trunkRadius = 0.0f;

@@ -90,7 +90,7 @@ void render() {
     dropShader->setVec3("cameraInBox", glm::mod(view.position, Weather::fallBoxSize));
     dropShader->setVec3("fallen", Weather::rainFallen);
     dropShader->setVec3("velocity", Weather::rainVelocity);
-    dropShader->setFloat("screenHeight", DisplayState::screenHeight);
+    dropShader->setFloat("screenHeight", static_cast<float>(DisplayState::sceneHeight()));
     glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, static_cast<int>(maxDrops * Weather::rain));
 
     splashShader->use();
@@ -107,7 +107,7 @@ void render() {
     flakeShader->use();
     flakeShader->setVec3("cameraInBox", glm::mod(view.position, Weather::fallBoxSize));
     flakeShader->setVec3("fallen", Weather::snowFallen);
-    flakeShader->setFloat("screenHeight", DisplayState::screenHeight);
+    flakeShader->setFloat("screenHeight", static_cast<float>(DisplayState::sceneHeight()));
     glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, static_cast<int>(maxFlakes * Weather::snow));
 
     glBindVertexArray(0);

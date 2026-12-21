@@ -42,6 +42,7 @@
 #include "rendering/RainRenderer.hpp"
 #include "rendering/ShaderProgram.hpp"
 #include "rendering/ShadowState.hpp"
+#include "rendering/Texture.hpp"
 
 void Renderer::init() {
     initializeFramebuffer();
@@ -59,8 +60,8 @@ void Renderer::init() {
 
 void Renderer::updateFramebufferWindowSize() {
     glBindTexture(GL_TEXTURE_2D, sceneTex);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, windowWidth, windowHeight, 0, GL_RGBA, GL_FLOAT,
-                 NULL);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, DisplayState::sceneWidth(),
+                 DisplayState::sceneHeight(), 0, GL_RGBA, GL_FLOAT, NULL);
 
     for (int i = 0; i < 2; ++i) {
         glBindFramebuffer(GL_FRAMEBUFFER, pingpongFBO[i]);
@@ -76,8 +77,8 @@ void Renderer::updateFramebufferWindowSize() {
     }
 
     glBindTexture(GL_TEXTURE_2D, sceneDepthTex);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, windowWidth, windowHeight, 0,
-                 GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, nullptr);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, DisplayState::sceneWidth(),
+                 DisplayState::sceneHeight(), 0, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, nullptr);
     glBindFramebuffer(GL_FRAMEBUFFER, sceneFBO);
 }
 
@@ -168,6 +169,12 @@ void Renderer::cullInstances(InstancedRenderable& renderable, entt::entity entit
     // The frustum's X/Z footprint is the coarse area; the planes and LOD side are the exact test.
     GroundRect footprint{{frustumXZBounds.minX, frustumXZBounds.minZ},
                          {frustumXZBounds.maxX, frustumXZBounds.maxZ}};
+    // Near variants never draw past their range, so don't scan the rest of the world for them.
+    if (lod && !lod->isFarVariant) {
+        const glm::vec2 eye(cameraPosition.x, cameraPosition.z);
+        footprint.min = glm::max(footprint.min, eye - lod->switchDistance);
+        footprint.max = glm::min(footprint.max, eye + lod->switchDistance);
+    }
     restrictInstances(entity, *renderable.model, footprint,
                       [&](const InstancedMeshVertex& instance, const InstanceSphere& sphere) {
                           for (int i = 0; i < 6; ++i) {
@@ -255,7 +262,29 @@ void Renderer::getBatches(
             if (shouldCull && !renderData.model->allInstances.empty()) {
                 cullInstances(renderData, instancedEntity, frustumPlanes, frustumXZBounds,
                               cameraPosition, visibleInstancesScratch);
+                auto distanceTo = [&](const InstancedMeshVertex& instance) {
+                    return glm::distance(cameraPosition, instance.position);
+                };
+                std::vector<InstancedMesh>& meshes = renderData.model->meshes;
+                const bool thinsLeaves = std::ranges::any_of(
+                    meshes, [](const InstancedMesh& mesh) { return mesh.leafCards > 0; });
+                // Nearest first also lets near leaves hide the ones behind before they're shaded.
+                if (thinsLeaves) std::ranges::sort(visibleInstancesScratch, {}, distanceTo);
                 renderData.model->updateVisibleInstances(visibleInstancesScratch);
+
+                for (InstancedMesh& mesh : meshes) {
+                    if (mesh.leafCards == 0) continue;
+                    float batchShare = 0.0f;
+                    for (size_t i = 0; i < visibleInstancesScratch.size(); i++) {
+                        const float share = mesh.leafShare(distanceTo(visibleInstancesScratch[i]));
+                        if (mesh.leafBatches.empty() || share < 0.75f * batchShare) {
+                            mesh.leafBatches.push_back(
+                                {static_cast<GLuint>(i), 0, mesh.leafIndexCount(share)});
+                            batchShare = share;
+                        }
+                        mesh.leafBatches.back().instanceCount++;
+                    }
+                }
 
             } else {
                 renderData.model->updateVisibleInstances(renderData.model->allInstances);
@@ -321,7 +350,7 @@ void Renderer::renderBatches(double deltaTime) {
 
     {
         ZoneScopedN("renderBatches: occlusion map");
-        ZoneValue(windowWidth);
+        ZoneValue(DisplayState::sceneWidth());
         TracyGpuZone("occlusion map");
         OcclusionMapGenerator::generateOcclusionMap();
     }
@@ -331,13 +360,41 @@ void Renderer::renderBatches(double deltaTime) {
     GLState::setDepthTest(true);
 
     glBindFramebuffer(GL_FRAMEBUFFER, sceneFBO);
-    glViewport(0, 0, windowWidth, windowHeight);
+    glViewport(0, 0, DisplayState::sceneWidth(), DisplayState::sceneHeight());
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glEnable(GL_FRAMEBUFFER_SRGB);
 
     // Scene alpha is a mask of the visible sun, for bloom. The sun writes 1, and everything drawn
     // over it scales the mask down by how opaque it is instead of writing alpha of its own.
     glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE_MINUS_SRC_ALPHA);
+
+    const bool leafDepthPass = DebugState::leafDepthPass;
+    if (leafDepthPass) {
+        // Leaves overlap several deep, so their depth goes in first and only the front one is lit.
+        // Being first of all, it also spares lighting the ground, grass and sky behind them.
+        ZoneScopedN("renderBatches: leaf depth");
+        TracyGpuZone("leaf depth");
+        ShaderProgram* depthShader = Display.getLeafDepthShader();
+        depthShader->use();
+        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+        for (auto entity : instancedBatches[RenderLayer::InstancedObjects]) {
+            auto& renderData = Registry.get<InstancedRenderable>(entity);
+            if (!renderData.shouldRender) continue;
+            UniformUpdater::updateUniforms(depthShader, entity);
+            GLState::applyState(RenderLayer::InstancedObjects, renderData.glStateFlags);
+            GLState::setCullFace(false);
+            GLState::setDepthMask(true);
+            for (auto& mesh : renderData.model->meshes) {
+                if (!mesh.isAlphaCutout || mesh.hasAlphaMap) continue;
+                for (Texture* texture : mesh.textures) {
+                    if (texture->uniform == "textureDiffuse") texture->bindTexture(depthShader, 0);
+                }
+                UniformUpdater::updateLeafThinningUniforms(depthShader, mesh);
+                mesh.render(depthShader, 0, /*bindTextures=*/false);
+            }
+        }
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    }
 
     for (const auto currentBatch : renderOrder) {
         ZoneScopedN("renderBatches: layer");
@@ -408,12 +465,18 @@ void Renderer::renderBatches(double deltaTime) {
                     UniformUpdater::updateNormalMapUniform(shader, mesh);
                     UniformUpdater::updateAlphaMapUniform(shader, mesh);
                     UniformUpdater::updateAlphaCutoutUniform(shader, mesh);
+                    UniformUpdater::updateLeafThinningUniforms(shader, mesh);
                     UniformUpdater::updateMaterialUniforms(shader, mesh);
                     if (mesh.hasAlphaMap) {
                         GLState::setDepthMask(false);
                         GLState::setCullFace(false);
                     } else if (mesh.isAlphaCutout) {
                         GLState::setCullFace(false);
+                        if (leafDepthPass && currentBatch.layer == RenderLayer::InstancedObjects) {
+                            // The leaf depth pass already found the front leaf at each pixel.
+                            GLState::setDepthFunc(GL_EQUAL);
+                            GLState::setDepthMask(false);
+                        }
                     }
                     mesh.render(shader, TextureState::firstFreeTextureID);
                     if (mesh.hasAlphaMap) {
@@ -427,6 +490,7 @@ void Renderer::renderBatches(double deltaTime) {
                         glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
                     }
                     if (mesh.hasAlphaMap || mesh.isAlphaCutout) {
+                        GLState::setDepthFunc(renderData.glStateFlags.depthFunc);
                         GLState::setDepthMask(true);
                         GLState::setCullFace(true);
                     }
@@ -538,8 +602,8 @@ void Renderer::initializeFramebuffer() {
 
     glGenTextures(1, &sceneTex);
     glBindTexture(GL_TEXTURE_2D, sceneTex);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, windowWidth, windowHeight, 0, GL_RGBA, GL_FLOAT,
-                 NULL);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, DisplayState::sceneWidth(),
+                 DisplayState::sceneHeight(), 0, GL_RGBA, GL_FLOAT, NULL);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -556,8 +620,8 @@ void Renderer::initializeFramebuffer() {
     }
     glGenTextures(1, &sceneDepthTex);
     glBindTexture(GL_TEXTURE_2D, sceneDepthTex);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, windowWidth, windowHeight, 0,
-                 GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, nullptr);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, DisplayState::sceneWidth(),
+                 DisplayState::sceneHeight(), 0, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, nullptr);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -714,8 +778,8 @@ void Renderer::blur() {
     // by overwriting.
     glBindFramebuffer(GL_READ_FRAMEBUFFER, sceneFBO);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, pingpongFBO[1]);
-    glBlitFramebuffer(0, 0, windowWidth, windowHeight, 0, 0, bloomWidth(), bloomHeight(),
-                      GL_COLOR_BUFFER_BIT, GL_LINEAR);
+    glBlitFramebuffer(0, 0, DisplayState::sceneWidth(), DisplayState::sceneHeight(), 0, 0,
+                      bloomWidth(), bloomHeight(), GL_COLOR_BUFFER_BIT, GL_LINEAR);
     GLState::setBlend(false);
     glViewport(0, 0, bloomWidth(), bloomHeight());
 

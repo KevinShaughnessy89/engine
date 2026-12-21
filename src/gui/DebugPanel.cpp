@@ -7,6 +7,9 @@
 #include "character/Vitals.hpp"
 #include "components/physics/KinematicBody.hpp"
 #include "components/rendering/CameraState.hpp"
+#include "components/rendering/CloseUpTree.hpp"
+#include "components/rendering/InstanceLOD.hpp"
+#include "components/rendering/TerrainTreeImposter.hpp"
 #include "components/rendering/ViewState.hpp"
 #include "core/Core.hpp"
 #include "core/Game.hpp"
@@ -21,7 +24,9 @@
 #include "rendering/DisplayManager.hpp"
 #include "rendering/DisplayState.hpp"
 #include "rendering/GLState.hpp"
+#include "rendering/GrassRenderer.hpp"
 #include "rendering/ModelLoader.hpp"
+#include "rendering/OcclusionMapGenerator.hpp"
 #include "rendering/RenderLayer.hpp"
 #include "rendering/ShadowState.hpp"
 #include "rendering/sky/SunHelper.hpp"
@@ -203,6 +208,17 @@ void DebugPanel::renderDebugPanel() {
     if (ImGui::BeginTabBar("DebugTabs")) {
         if (ImGui::BeginTabItem("Rendering")) {
             ImGui::Checkbox("Axis Gizmo", &DebugState::showAxisGizmo);
+
+            static float scalePercent = 100.0f * DisplayState::renderScale;
+            ImGui::SliderFloat("Render Scale", &scalePercent, 30.0f, 100.0f, "%.0f%%");
+            // On release, since every change reallocates the screen-sized textures.
+            if (ImGui::IsItemDeactivatedAfterEdit()) {
+                DisplayState::renderScale = std::clamp(scalePercent, 30.0f, 100.0f) / 100.0f;
+                Display.getRenderer().updateFramebufferWindowSize();
+                OcclusionMapGenerator::updateFramebufferSize();
+            }
+            ImGui::Text("3D scene drawn at %d x %d", DisplayState::sceneWidth(),
+                        DisplayState::sceneHeight());
 
             ImGui::PushID("All");
             if (ImGui::CollapsingHeader("All")) {
@@ -596,6 +612,45 @@ void DebugPanel::renderDebugPanel() {
             }
             ImGui::EndTabItem();
         }
+        if (ImGui::BeginTabItem("Foliage")) {
+            float& fullDistance = TerrainConfig::treeCloseUpDistance;
+            float& billboardDistance = TerrainConfig::treeImposterDistanceLOD;
+            bool changed = false;
+            ImGui::SliderFloat("Grass Density", &GrassRenderer::bladesPerSquareMeter, 0.0f, 600.0f,
+                               "%.0f blades/m2");
+            ImGui::SliderFloat("Grass Distance", &GrassRenderer::maxDistance, 10.0f, 500.0f,
+                               "%.0f m");
+            ImGui::Checkbox("Leaf Depth Pass", &DebugState::leafDepthPass);
+            ImGui::SliderFloat("Leaf Thinning Start", &TerrainConfig::leafThinningStart, 2.0f,
+                               150.0f, "%.0f m");
+            ImGui::SliderFloat("Leaf Thinning Falloff", &TerrainConfig::leafThinningFalloff, 0.0f,
+                               3.0f, "%.2f");
+            if (ImGui::SliderFloat("Full Branches Distance", &fullDistance, 0.0f, 300.0f,
+                                   "%.0f m")) {
+                billboardDistance = std::max(billboardDistance, fullDistance);
+                changed = true;
+            }
+            if (ImGui::SliderFloat("Billboard Distance", &billboardDistance, 0.0f, 600.0f,
+                                   "%.0f m")) {
+                fullDistance = std::min(fullDistance, billboardDistance);
+                changed = true;
+            }
+            if (changed) {
+                // Each tree model holds its own copy of these distances.
+                for (auto [entity, closeUp, lod] :
+                     Registry.view<CloseUpTree, InstanceLOD>().each()) {
+                    lod.switchDistance = fullDistance;
+                    InstanceLOD& lightTree = Registry.get<InstanceLOD>(closeUp.tree);
+                    lightTree.nearDistance = fullDistance;
+                    lightTree.switchDistance = billboardDistance;
+                }
+                for (auto [entity, imposter, lod] :
+                     Registry.view<TerrainTreeImposter, InstanceLOD>().each()) {
+                    lod.switchDistance = billboardDistance;
+                }
+            }
+            ImGui::EndTabItem();
+        }
         if (ImGui::BeginTabItem("Camera")) {
             ViewState& view = Registry.get<ViewState>(CameraController::activeCamera);
             CameraState& camState = Registry.get<CameraState>(CameraController::activeCamera);
@@ -699,7 +754,8 @@ void DebugPanel::renderDebugPanel() {
 
             debugFramebufferRow(
                 "1. Scene pass color output  (sceneFBO, color attachment 0 / sceneTex)",
-                br.sceneFBO, GL_COLOR_ATTACHMENT0, br.windowWidth, br.windowHeight,
+                br.sceneFBO, GL_COLOR_ATTACHMENT0, DisplayState::sceneWidth(),
+                DisplayState::sceneHeight(),
                 /*readDepth=*/true, /*previewTexture=*/br.sceneTex);
 
             debugFramebufferRow("2. Bloom blur buffer A  (pingpongFBO[0] / pingpongTex[0])",
@@ -838,5 +894,5 @@ void DebugPanel::renderOverlay() {
     char buf[32];
     snprintf(buf, sizeof(buf), "%.0f FPS", DebugState::currentFPS);
 
-    ImGui::GetForegroundDrawList()->AddText(ImVec2(10.0f, 10.0f), IM_COL32(0, 0, 0, 255), buf);
+    ImGui::GetForegroundDrawList()->AddText(ImVec2(10.0f, 10.0f), IM_COL32(255, 0, 0, 255), buf);
 }

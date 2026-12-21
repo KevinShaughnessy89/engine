@@ -254,7 +254,15 @@ void drawFullGeometry(InstancedModel& model, const glm::mat4& lightSpaceMatrix, 
                 if (texture->uniform == "textureDiffuse") texture->bindTexture(shader, 0);
             }
         }
-        mesh.render(shader, 0, /*bindTextures=*/false, 0, count);
+        GLuint indexLimit = std::numeric_limits<GLuint>::max();
+        float maxShare = 1.0f;
+        if (mesh.leafCards > 0) {
+            maxShare = std::min(
+                1.0f, static_cast<float>(InstancedMesh::shadowLeafCards) / mesh.leafCards);
+            indexLimit = mesh.leafIndexCount(maxShare);
+        }
+        UniformUpdater::updateLeafThinningUniforms(shader, mesh, maxShare);
+        mesh.render(shader, 0, /*bindTextures=*/false, 0, count, indexLimit);
     }
 }
 

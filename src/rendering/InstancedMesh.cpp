@@ -4,6 +4,7 @@
 
 #include "ShaderProgram.hpp"
 #include "core/PrecompiledHeader.hpp"
+#include "environment/TerrainConfig.hpp"
 #include "rendering/Texture.hpp"
 
 InstancedMesh::InstancedMesh(std::vector<MeshVertex>&& vertices) {
@@ -125,6 +126,19 @@ void InstancedMesh::setupMesh() {
     meshSetup = true;
 }
 
+float InstancedMesh::leafShare(float distance) const {
+    const float start = TerrainConfig::leafThinningStart;
+    const float share =
+        std::pow(start / std::max(distance, start), TerrainConfig::leafThinningFalloff);
+    return std::clamp(share, std::min(1.0f, static_cast<float>(minLeafCards) / leafCards), 1.0f);
+}
+
+GLuint InstancedMesh::leafIndexCount(float share) const {
+    const float shrinkBand = 0.25f;  // must match LEAF_SHRINK_BAND in leafThinning.glsl
+    const int cards = static_cast<int>(share * (1.0f + shrinkBand) * leafCards) + 1;
+    return 6 * std::min(cards, leafCards);
+}
+
 void InstancedMesh::uploadInstanceData() {
     ZoneScoped;
     ZoneValue(instancedBufferData.size());
@@ -144,7 +158,7 @@ void InstancedMesh::uploadInstanceData() {
 }
 
 void InstancedMesh::render(ShaderProgram* shader, int firstFreeTextureId, bool bindTextures,
-                           GLuint firstInstance, GLuint instanceCount) {
+                           GLuint firstInstance, GLuint instanceCount, GLuint indexLimit) {
     ZoneScoped;
     if (firstInstance >= instancedBufferData.size() || instanceCount == 0) return;
     instanceCount = std::min<GLuint>(instanceCount, instancedBufferData.size() - firstInstance);
@@ -159,7 +173,14 @@ void InstancedMesh::render(ShaderProgram* shader, int firstFreeTextureId, bool b
     }
 
     glBindVertexArray(VAO);
-    glDrawElementsInstancedBaseInstance(GL_TRIANGLES, indices.size(), GL_UNSIGNED_INT, 0,
-                                        instanceCount, firstInstance);
+    if (leafBatches.empty()) {
+        glDrawElementsInstancedBaseInstance(GL_TRIANGLES,
+                                            std::min<GLuint>(indices.size(), indexLimit),
+                                            GL_UNSIGNED_INT, 0, instanceCount, firstInstance);
+    }
+    for (const LeafBatch& batch : leafBatches) {
+        glDrawElementsInstancedBaseInstance(GL_TRIANGLES, batch.indexCount, GL_UNSIGNED_INT, 0,
+                                            batch.instanceCount, batch.firstInstance);
+    }
     glBindVertexArray(0);
 }

@@ -46,14 +46,13 @@ class TerrainAssetFactory {
    public:
     ImposterBaker baker;
     std::vector<TreeSpecies> treeSpecies = {
-        {"alder", 0, "tree_imposter_alder_a", 1.0f, 0.8f, 1.2f, 0.3f},
-        {"alder", 1, "tree_imposter_alder_b", 1.2f, 0.8f, 1.2f, 0.3f},
-        {"alder", 2, "tree_imposter_alder_c", 1.2f, 0.8f, 1.2f, 0.3f},
-        {"alder", 3, "tree_imposter_alder_d", 1.0f, 0.8f, 1.2f, 0.3f},
-        {"oak", 0, "tree_imposter_oak_a", 1.0f, 0.8f, 1.2f, 0.3f},
-        {"oak", 1, "tree_imposter_oak_b", 1.0f, 0.8f, 1.2f, 0.3f},
-        {"oak", 2, "tree_imposter_oak_c", 1.0f, 0.8f, 1.2f, 0.3f},
-        {"oak", 3, "tree_imposter_oak_d", 1.2f, 0.8f, 1.2f, 0.3f},
+        {"tree", 0, "tree_imposter_ez_1", 1.0f, 0.8f, 1.2f, 0.3f},
+        {"tree", 1, "tree_imposter_ez_2", 1.0f, 0.8f, 1.2f, 0.3f},
+        {"tree", 2, "tree_imposter_ez_3", 1.0f, 0.8f, 1.2f, 0.3f},
+        {"tree", 3, "tree_imposter_ez_4", 1.0f, 0.8f, 1.2f, 0.3f},
+        {"tree", 4, "tree_imposter_ez_5", 1.0f, 0.8f, 1.2f, 0.3f},
+        {"tree", 5, "tree_imposter_ez_6", 1.0f, 0.8f, 1.2f, 0.3f},
+        {"tree", 6, "tree_imposter_ez_7", 1.0f, 0.8f, 1.2f, 0.3f},
     };
     // Scattered around the trees and drawn only nearby, so these have no imposters.
     std::vector<TreeSpecies> groundCover = {

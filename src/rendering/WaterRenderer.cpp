@@ -35,9 +35,9 @@ GLuint makeTarget(GLenum internalFormat, GLenum format, GLenum type, GLenum filt
 // The water can't sample the buffer it draws into, so it reads this snapshot of the scene.
 void copyScene(const Renderer& renderer) {
     glActiveTexture(GL_TEXTURE0);
-    if (renderer.windowWidth != copyWidth || renderer.windowHeight != copyHeight) {
-        copyWidth = renderer.windowWidth;
-        copyHeight = renderer.windowHeight;
+    if (DisplayState::sceneWidth() != copyWidth || DisplayState::sceneHeight() != copyHeight) {
+        copyWidth = DisplayState::sceneWidth();
+        copyHeight = DisplayState::sceneHeight();
         glDeleteTextures(1, &colorCopy);
         glDeleteTextures(1, &depthCopy);
         if (copyFramebuffer == 0) glGenFramebuffers(1, &copyFramebuffer);

@@ -1,6 +1,7 @@
 #version 420 core
 
 #include "pbr.glsl"
+#include "shadows.glsl"
 
 out vec4 FragColor;
 in vec2 TexCoords;
@@ -16,6 +17,7 @@ uniform sampler2D textureRoughness;
 uniform bool useNormalMap;
 uniform bool useRoughnessMap;
 uniform float roughnessFactor;
+uniform mat4 view;
 uniform vec3 sunPosition;
 uniform vec3 viewPos;
 uniform vec3 lightColor;
@@ -26,6 +28,12 @@ uniform float screenHeight;
 uniform bool useAlphaMap;
 uniform bool isAlphaCutout;
 uniform bool depthOnly;  // records where blended leaves are, without shading them
+
+// Metres of canopy the sun passes freely: shadows come from fewer, larger leaf cards.
+const float LEAF_SHADOW_CLEARANCE = 0.4;
+// Sunlight leaving a leaf's far side: how much, and the yellow-green it picks up on the way through.
+const float LEAF_GLOW = 0.6;
+const vec3 LEAF_GLOW_TINT = vec3(1.1, 1.2, 0.4);
 
 void main() {
     vec4 texColor = texture(textureDiffuse, TexCoords);
@@ -71,20 +79,32 @@ void main() {
 
     vec3 viewDir = normalize(viewPos - FragPos);
     vec3 lightDir = normalize(sunPosition);
+    float viewDepth = -(view * vec4(FragPos, 1.0)).z;
     float ssao = texture(ssaoBlurTexture, gl_FragCoord.xy / vec2(screenWidth, screenHeight)).r;
 
     vec3 result;
     if (isAlphaCutout) {
         // A leaf card stands in for many leaves facing different ways, but shares one normal, so a
         // reflection would light up the whole card at once. imposterModel.frag omits it too.
-        vec3 sun = lightColor * max(dot(norm, lightDir), 0.0) / PI;
+        float facing = dot(norm, lightDir);
+        // One tap rather than nine, since leaves overlap many times over.
+        float shadow = shadowTap(shadowCoords(FragPos + LEAF_SHADOW_CLEARANCE * lightDir, lightDir,
+                                              lightDir, viewDepth),
+                                 vec2(0.0));
+        // Strongest when looking toward the sun, with a little on any leaf lit from behind.
+        float towardSun = pow(max(dot(-viewDir, lightDir), 0.0), 4.0);
+        float glow = LEAF_GLOW * (0.7 * towardSun + 0.3 * max(-facing, 0.0));
+        glow *= 1.0 - snowCover * snowHeld;
+        vec3 sun = lightColor * shadow * (max(facing, 0.0) + glow * LEAF_GLOW_TINT) / PI;
         vec3 sky = texture(irradianceMap, norm).rgb * ambientStrength * ssao;
         // No sheen for the same reason as the sun above.
         Surface leaf = surface;
         leaf.specularScale = 0.0;
         result = surface.albedo * (sun + sky) + spotLightsTotal(leaf, FragPos, viewDir);
     } else {
-        result = sunLight(surface, viewDir, lightDir, lightColor) +
+        float shadow =
+            dot(norm, lightDir) > 0.0 ? sunVisibility(FragPos, N, lightDir, viewDepth) : 1.0;
+        result = sunLight(surface, viewDir, lightDir, lightColor) * shadow +
                  skyLight(surface, viewDir) * ambientStrength * ssao +
                  spotLightsTotal(surface, FragPos, viewDir);
     }
