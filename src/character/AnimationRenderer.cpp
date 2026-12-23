@@ -1,6 +1,7 @@
 #include "character/AnimationRenderer.hpp"
 
 #include <algorithm>
+#include <tracy/Tracy.hpp>
 
 #include "character/HeadLookCorrector.hpp"
 #include "character/IKFootCorrector.hpp"
@@ -11,6 +12,7 @@
 #include "components/rendering/FootIKState.hpp"
 #include "components/rendering/SkeletonComponent.hpp"
 #include "rendering/UniformUpdater.hpp"
+#include "vehicle/VehicleManager.hpp"
 
 namespace AnimationRenderer {
 
@@ -168,6 +170,7 @@ glm::vec3 sampleRootTranslation(const AnimationState& animationState, int clipID
 // Which axes become root motion vs. stay as cosmetic pose sway is per-clip (allowRootMotionX/Z).
 glm::vec3 advanceRootStream(glm::vec3 current, bool looped, bool reseed, glm::vec3& previous,
                             glm::vec3& previousDelta, bool allowX, bool allowZ) {
+    ZoneScoped;
     if (reseed) {
         previous = current;
         previousDelta = glm::vec3(0.0f);
@@ -196,6 +199,7 @@ void computeSkinMatrices(SkeletonComponent& skeleton, const FootIKRig* footIKRig
                          bool activeLooped, bool fromLooped, std::span<glm::mat4> skinMatrices,
                          const glm::mat4& modelMatrix, bool isGrounded, float horizontalSpeed,
                          float deltaTime) {
+    ZoneScoped;
     const int numBones = skeleton.bones.size();
 
     std::vector<glm::mat4>& localPose = skeleton.localPose;
@@ -278,6 +282,7 @@ void computeSkinMatrices(SkeletonComponent& skeleton, const FootIKRig* footIKRig
 namespace AnimationRenderer {
 
 void startClipTransition(AnimationState& animationState, int nextClipID) {
+    ZoneScoped;
     const std::vector<AnimationClip>& clips = animationState.clips;
     if (!isValidClip(clips, nextClipID)) return;
 
@@ -325,6 +330,7 @@ void startClipTransition(AnimationState& animationState, int nextClipID) {
 }
 
 void updateAnimationState(float deltaTime, GLuint ssbo) {
+    ZoneScoped;
     auto view = Registry.view<AnimationState, SkeletonComponent>();
 
     // Skeletons are packed back to back, so neither bones nor entities have a fixed limit.
@@ -373,7 +379,10 @@ void updateAnimationState(float deltaTime, GLuint ssbo) {
             horizontalSpeed = glm::length(glm::vec2(body->velocity.x, body->velocity.z));
         }
 
-        computeSkinMatrices(skeleton, Registry.try_get<FootIKRig>(entity),
+        // A rider's feet aren't on the ground, so they shouldn't reach for it.
+        const FootIKRig* footIKRig =
+            Vehicles.isRider(entity) ? nullptr : Registry.try_get<FootIKRig>(entity);
+        computeSkinMatrices(skeleton, footIKRig,
                             Registry.try_get<FootIKState>(entity), Registry.try_get<HeadLook>(entity),
                             animationState, activeLooped,
                             fromLooped, skinMatricesSpan, modelMatrix, isGrounded, horizontalSpeed,

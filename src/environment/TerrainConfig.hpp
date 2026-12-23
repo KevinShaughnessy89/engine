@@ -19,7 +19,7 @@ struct TerrainConfig {
     // collision triangles and full LOD meshes exist only inside lookUpRadius (see ChunkManager).
     // additive/multiplicative factors are hysterisis terms to avoid thrashing
     // Set from the debug panel's Terrain tab, followed by ChunkManager::regenerateTerrain().
-    inline static int renderRadius = 20;
+    inline static int renderRadius = 4;
     // The load screen waits for this much; the rest streams in during play.
     inline static constexpr int initialLoadRadius = 8;
     // Trees stop here however far the terrain goes: their number grows with the area.

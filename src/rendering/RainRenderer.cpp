@@ -42,6 +42,7 @@ GLuint vertexArray = 0;  // empty: the shaders build everything from the vertex 
 namespace RainRenderer {
 
 void init() {
+    ZoneScoped;
     glGenVertexArrays(1, &vertexArray);
     glGenBuffers(1, &weatherUBO);
     glBindBuffer(GL_UNIFORM_BUFFER, weatherUBO);
@@ -52,12 +53,14 @@ void init() {
 }
 
 void uploadWeather() {
+    ZoneScoped;
     GpuWeather block{Weather::overcast, Weather::rain, Weather::wetness, Weather::time,
                      Weather::snowCover, Weather::snowDepth, SnowTrail::center};
     UniformUpdater::updateUBO(weatherUBO, &block, sizeof(block));
 }
 
 void render() {
+    ZoneScoped;
     const ViewState& view = Registry.get<ViewState>(CameraController::activeCamera);
     const bool underwater = DebugState::showWater && view.position.y < DebugState::seaLevel;
     if ((Weather::rain <= 0.0f && Weather::snow <= 0.0f) || underwater) return;

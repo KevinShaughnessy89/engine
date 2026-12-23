@@ -32,6 +32,7 @@ InstancedModel::InstancedModel(std::vector<MeshVertex>&& vertices,
 }
 
 void InstancedModel::render(ShaderProgram* shader, int firstFreeTextureID) {
+    ZoneScoped;
     for (auto& mesh : meshes) {
         mesh.render(shader, firstFreeTextureID);
     }
@@ -46,6 +47,7 @@ glm::vec3 InstancedModel::getMinCoordinates() {
 }
 
 GeometricData InstancedModel::calculateGeometricData() {
+    ZoneScoped;
     GeometricData geoData;
     geoData.min = getMinCoordinates();
     geoData.max = getMaxCoordinates();
@@ -53,6 +55,7 @@ GeometricData InstancedModel::calculateGeometricData() {
 }
 
 GeometricData InstancedModel::calculateGeometricDataForMaterial(const std::string& material) {
+    ZoneScoped;
     GeometricData geoData;
     geoData.min = glm::vec3(std::numeric_limits<float>::infinity());
     geoData.max = glm::vec3(-std::numeric_limits<float>::infinity());
@@ -69,6 +72,7 @@ GeometricData InstancedModel::calculateGeometricDataForMaterial(const std::strin
 }
 
 void InstancedModel::updateBufferData(std::vector<InstancedMeshVertex>&& bufferData) {
+    ZoneScoped;
     for (size_t i = 0; i < meshes.size(); i++) {
         if (i + 1 == meshes.size()) {
             meshes[i].instancedBufferData = std::move(bufferData);
@@ -94,6 +98,7 @@ void InstancedModel::updateVisibleInstances(
 }
 
 void InstancedModel::addTexture(std::string name, std::string uniform) {
+    ZoneScoped;
     Texture* texture = Textures.getTexture(name);
     texture->setUniform(uniform);
     for (auto& mesh : meshes) {

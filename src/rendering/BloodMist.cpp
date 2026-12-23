@@ -1,6 +1,8 @@
 #include "rendering/BloodMist.hpp"
 
 #include <glm/gtc/random.hpp>
+#include <tracy/Tracy.hpp>
+#include <tracy/TracyOpenGL.hpp>
 
 #include "components/rendering/SunState.hpp"
 #include "components/rendering/ViewState.hpp"
@@ -41,6 +43,7 @@ std::vector<MistParticle> particles;
 namespace BloodMist {
 
 void burst(const glm::vec3& boxMin, const glm::vec3& boxMax, const glm::mat4& modelMatrix) {
+    ZoneScoped;
     const glm::vec3 boxCenter = 0.5f * (boxMin + boxMax);
     const glm::vec3 worldCenter(modelMatrix * glm::vec4(boxCenter, 1.0f));
 
@@ -71,6 +74,7 @@ void burst(const glm::vec3& boxMin, const glm::vec3& boxMax, const glm::mat4& mo
 }
 
 void update(float deltaTime) {
+    ZoneScoped;
     for (MistParticle& p : particles) {
         p.age += deltaTime;
         p.velocity.y += p.gravity * deltaTime;
@@ -88,7 +92,9 @@ void update(float deltaTime) {
 }
 
 void render() {
+    ZoneScoped;
     if (particles.empty()) return;
+    TracyGpuZone("BloodMist");
 
     // Never freed: static teardown would run after the GL context is gone.
     static InstancedModel* quad = [] {

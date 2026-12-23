@@ -1,10 +1,12 @@
-#include "core/PrecompiledHeader.hpp"
 #include "PickupHighlight.hpp"
+
+#include <tracy/Tracy.hpp>
 
 #include "character/CharacterController.hpp"
 #include "components/physics/PhysicsComponents.hpp"
 #include "components/rendering/ViewState.hpp"
 #include "core/Core.hpp"
+#include "core/PrecompiledHeader.hpp"
 #include "items/Inventory.hpp"
 #include "items/ItemManager.hpp"
 #include "rendering/CameraConstants.hpp"
@@ -12,8 +14,10 @@
 #include "rendering/DisplayState.hpp"
 #include "rendering/Model.hpp"
 #include "rendering/UniformUpdater.hpp"
+#include "vehicle/VehicleManager.hpp"
 
 void PickupHighlight::render() {
+    ZoneScoped;
     const auto& view = Registry.get<ViewState>(CameraController::activeCamera);
     const glm::mat4 toClip =
         DisplayState::perspectiveMatrix * glm::lookAtRH(view.position, view.position + view.forward,
@@ -78,15 +82,17 @@ void PickupHighlight::render() {
         drawText(glm::vec2(screen.x, screen.y), 22.0f * scale, label.c_str());
     }
 
-    const entt::entity campfire = Items.getTargetCampfire();
-    if (campfire == entt::null) return;
-    const ItemStack* raw =
-        Registry.get<Inventory>(CharacterController::activeCharacter).findCookable();
-    if (!raw) return;
+    if (!Items.getNotice().empty()) {
+        drawText(glm::vec2(0.5f * display.x, 0.72f * display.y), 26.0f * scale,
+                 Items.getNotice().c_str());
+    }
+    const bool isItemPrompt = !Items.getPrompt().empty();
+    const std::string& prompt = isItemPrompt ? Items.getPrompt() : Vehicles.getPrompt();
+    if (prompt.empty()) return;
     const glm::vec4 clip =
-        toClip * glm::vec4(Registry.get<Position>(campfire).current +
-                               CameraConstants::WORLD_UP_AXIS * 1.1f, 1.0f);
+        toClip * glm::vec4(isItemPrompt ? Items.getPromptPosition() : Vehicles.getPromptPosition(),
+                           1.0f);
     if (clip.w <= 0.0f) return;  // behind the camera
     const ImVec2 screen = toScreen(clip);
-    drawText(glm::vec2(screen.x, screen.y), 22.0f * scale, ("[E] Cook " + raw->item->name).c_str());
+    drawText(glm::vec2(screen.x, screen.y), 22.0f * scale, prompt.c_str());
 }

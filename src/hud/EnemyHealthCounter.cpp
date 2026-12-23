@@ -1,16 +1,19 @@
-#include "core/PrecompiledHeader.hpp"
 #include "EnemyHealthCounter.hpp"
+
+#include <tracy/Tracy.hpp>
 
 #include "ai/Enemy.hpp"
 #include "components/collision/HitBox.hpp"
 #include "components/rendering/ViewState.hpp"
 #include "core/Core.hpp"
+#include "core/PrecompiledHeader.hpp"
 #include "rendering/CameraConstants.hpp"
 #include "rendering/CameraController.hpp"
 #include "rendering/DisplayState.hpp"
 #include "rendering/UniformUpdater.hpp"
 
 void EnemyHealthCounter::render() {
+    ZoneScoped;
     const auto& view = Registry.get<ViewState>(CameraController::activeCamera);
     const glm::mat4 toClip =
         DisplayState::perspectiveMatrix * glm::lookAtRH(view.position, view.position + view.forward,

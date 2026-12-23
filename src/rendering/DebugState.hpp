@@ -43,6 +43,16 @@ inline bool debugToggle = false;
 // Foliage tab: draw leaves' depth first, so that only the front leaf at each pixel is lit.
 inline bool leafDepthPass = false;
 
+// Rendering tab: depth samples per pixel for ambient occlusion, 1 to 16.
+inline int ssaoSamples = 8;
+inline float ssaoMaxDistance = 100.0f;  // metres at which ambient occlusion has faded out
+// Rendering tab: skip trees and other instances that nearer things hide (SceneDepth::hides).
+inline bool occlusionCulling = true;
+inline int hiddenInstances = 0;  // how many that skipped this frame
+// Models and instances the camera's frustum holds, and how many the occlusion pass drew of them.
+inline int ssaoCandidates = 0;
+inline int ssaoDrawn = 0;
+
 // Shadow tab: light shafts marched through the shadow maps (Renderer::renderVolumetrics()).
 inline bool volumetricsEnabled = true;
 inline float volumetricDensity = 0.0001f;  // share of light scattered per metre

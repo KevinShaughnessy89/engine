@@ -10,6 +10,11 @@ struct CascadeData {
     glm::vec4 cascadeBiases[maxCascades / 4] = {};
     glm::vec4 cascadeTexelSizes[maxCascades / 4] = {};  // world width of one shadow texel
     glm::vec4 params{0.0f};  // x blend band share, y live cascade count, z normal offset in texels
+    // The maps each cascade is fading from, as the sun moves on.
+    glm::mat4 previousMatrices[maxCascades];
+    glm::vec4 currentLayers[maxCascades / 4] = {};   // where each map is in the texture array
+    glm::vec4 previousLayers[maxCascades / 4] = {};
+    glm::vec4 currentShares[maxCascades / 4] = {};  // 0 is all previous map, 1 all current
 };
 
 // The shadow maps of the spot lights that cast them, one array layer each.
@@ -37,7 +42,9 @@ inline float normalOffsetTexels = 1.5f;
 inline float cascadeBlendFraction = 0.1f;
 // The shadows' sun direction only follows the sun once it has turned this far, to stop texel crawl.
 inline float sunDirectionStepDegrees = 0.2f;
-// Cascades past the first cover this much extra, so they can be reused while the camera moves.
+// Keep the nearest cascade's ground and trees between frames, and draw only models anew.
+inline bool cacheNearShadows = true;
+// Cascades cover this much extra, so they can be reused while the camera moves.
 inline float cascadeReuseMargin = 0.1f;
 inline glm::vec3 shadowSunDirection{0.0f};  // the direction cascades are now rendered from
 inline GLuint shadowTextureArray;

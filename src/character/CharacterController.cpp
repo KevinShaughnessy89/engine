@@ -4,24 +4,33 @@
 
 #include "audio/AudioController.hpp"
 #include "character/Vitals.hpp"
+#include "collision/MeshCollider.hpp"
 #include "components/physics/KinematicBody.hpp"
+#include "components/physics/PhysicsComponents.hpp"
 #include "components/rendering/AnimationState.hpp"
 #include "components/rendering/CameraState.hpp"
 #include "components/rendering/FootIKRig.hpp"
 #include "components/rendering/HeadLook.hpp"
 #include "components/rendering/Renderable.hpp"
 #include "components/rendering/SkeletonComponent.hpp"
+#include "components/rendering/SunState.hpp"
 #include "components/rendering/ViewState.hpp"
 #include "rendering/CameraConstants.hpp"
 #include "core/Core.hpp"
 #include "environment/ChunkManager.hpp"
+#include "environment/Lodge.hpp"
 #include "environment/SnowTrail.hpp"
 #include "environment/Weather.hpp"
+#include "items/Campfire.hpp"
+#include "items/Inventory.hpp"
+#include "items/ItemManager.hpp"
 #include "rendering/CameraController.hpp"
 #include "rendering/DebugState.hpp"
 #include "rendering/ModelLoader.hpp"
 #include "rendering/TextureManager.hpp"
 #include "rendering/UniformUpdater.hpp"
+#include "rendering/sky/SunHelper.hpp"
+#include "vehicle/VehicleManager.hpp"
 
 entt::entity CharacterController::activeCharacter = entt::null;
 
@@ -111,6 +120,7 @@ void CharacterController::update(float deltaTime) {
 }
 
 void CharacterController::checkFootStep() {
+    if (Vehicles.isRiding()) return;
     const auto* rig = Registry.try_get<FootIKRig>(activeCharacter);
     if (!rig) return;
     const auto& skeleton = Registry.get<SkeletonComponent>(activeCharacter);
@@ -127,6 +137,12 @@ void CharacterController::checkFootStep() {
         const glm::vec3 foot(model * skeleton.modelPose[leg.ankle][3]);
         float ground = 0.0f;
         if (!Chunks.sampleBakedHeight(foot.x, foot.z, ground)) continue;
+        float floor;
+        const bool isOnFloor =
+            MeshCollider::findFloor(foot, foot.y - 0.5f, foot.y + MeshCollider::stepHeight,
+                                    floor) &&
+            floor > ground;
+        if (isOnFloor) ground = floor;
         const float ankleHeight = glm::length(glm::vec3(model[0])) *
                                   (isLeft ? rig->leftAnkleHeight : rig->rightAnkleHeight);
         const float soleHeight = foot.y - ankleHeight - ground;
@@ -143,7 +159,7 @@ void CharacterController::checkFootStep() {
         // Repeats terrain.frag's puddle formula, so change both together.
         float puddle = 0.0f;
         const float levelGround = glm::smoothstep(0.985f, 0.997f, normal.y);
-        if (Weather::wetness > 0.0f && levelGround > 0.0f && snowDepth < 0.02f) {
+        if (Weather::wetness > 0.0f && levelGround > 0.0f && snowDepth < 0.02f && !isOnFloor) {
             // The bump texture's fourth mip is about as blurred as the shader reads it up close.
             static int bumpSize = 0;
             static std::vector<uint8_t> bumps;
@@ -190,7 +206,8 @@ void CharacterController::checkFootStep() {
         } else if (puddle > 0.5f) {
             AudioController::playSound("puddleStep" + side, 0.75f * volume, pitch);
         } else {
-            const bool isStony = normal.y < 0.81f || aboveSea < 1.0f;  // about where scree starts
+            // Scree starts at about that slope; floors borrow its sound for want of a wooden one.
+            const bool isStony = normal.y < 0.81f || aboveSea < 1.0f || isOnFloor;
             AudioController::playSound((isStony ? "gravelStep" : "grassStep") + side,
                                        (isStony ? 0.45f : 1.0f) * volume, pitch);
             // Soaked ground squelches a little under the same step.
@@ -203,14 +220,136 @@ void CharacterController::checkFootStep() {
 }
 
 void CharacterController::updateVitals(float deltaTime) {
-    if (!Vitals::hungerEnabled) return;
-
     auto& vitals = Registry.get<Vitals>(activeCharacter);
-    if (vitals.hunger >= Vitals::maxHunger) {
-        vitals.health = std::max(0.0f, vitals.health - Vitals::starvationDamage * deltaTime);
+    if (Vitals::hungerEnabled) {
+        if (vitals.hunger >= Vitals::maxHunger) {
+            vitals.health =
+                std::max(0.0f, vitals.health - Vitals::starvationDamage / 60.0f * deltaTime);
+        }
+        const float hungerRate = Vitals::maxHunger / Vitals::hungerFillTime;
+        vitals.hunger = std::min(Vitals::maxHunger, vitals.hunger + hungerRate * deltaTime);
     }
-    const float hungerRate = Vitals::maxHunger / Vitals::hungerFillTime;
-    vitals.hunger = std::min(Vitals::maxHunger, vitals.hunger + hungerRate * deltaTime);
+    if (!Vitals::coldEnabled) return;
+
+    const auto& body = Registry.get<KinematicBody>(activeCharacter);
+    const glm::vec3 feet = body.position;
+    const bool isIndoors = Lodge::contains(feet + CameraConstants::WORLD_UP_AXIS);
+    const bool isRiding = Vehicles.isRiding();
+
+    float fireNearness = 0.0f;  // 1 right beside a good fire
+    float fireFlux = 0.0f;      // W/m2 reaching the player
+    for (auto entity : Registry.view<Campfire>()) {
+        const auto& fire = Registry.get<Campfire>(entity);
+        if (fire.isHearth && !isIndoors) continue;  // the walls keep its heat in
+        const float distance = glm::distance(Registry.get<Position>(entity).current, feet);
+        const float strength = fire.strength();
+        const float nearness = 1.0f - glm::smoothstep(1.5f, Campfire::dryingRadius, distance);
+        fireNearness = std::max(fireNearness, nearness * strength);
+        const float reach = std::max(distance, 1.0f);
+        fireFlux += Campfire::radiantPower * strength / (4.0f * glm::pi<float>() * reach * reach);
+    }
+    float coatInsulation = 0.0f;
+    for (const ItemStack& slot : Registry.get<Inventory>(activeCharacter).slots) {
+        if (slot.count > 0) coatInsulation = std::max(coatInsulation, slot.item->insulation);
+    }
+    const float insulation = Vitals::baseInsulation + coatInsulation;
+
+    // Wading soaks in 2 s, heavy rain in about a minute and snow slowly; a fire dries fastest.
+    if (DebugState::showWater && feet.y < DebugState::seaLevel - 0.3f) {
+        vitals.soaked += 0.5f * deltaTime;
+    } else {
+        if (!isIndoors) {
+            vitals.soaked += (Weather::rain + 0.2f * Weather::snow) / 50.0f * deltaTime;
+        }
+        vitals.soaked -= (1.0f / 240.0f + fireNearness / 25.0f) * deltaTime;
+    }
+    vitals.soaked = glm::clamp(vitals.soaked, 0.0f, 1.0f);
+
+    // Smoothed, or every bump underfoot would count as climbing. The caps ignore teleports.
+    const glm::vec2 travel(body.velocity.x, body.velocity.z);
+    const float smoothing = 1.0f - std::exp(-deltaTime / 2.0f);
+    const float pace = isRiding ? 0.0f : std::min(glm::length(travel), 6.0f);
+    const float climb =
+        isRiding || !body.isGrounded ? 0.0f : glm::clamp(body.velocity.y, -1.0f, 1.0f);
+    vitals.pace += (pace - vitals.pace) * smoothing;
+    vitals.climb += (climb - vitals.climb) * smoothing;
+
+    // Heat in W, from the ACSM walking and running equations for 75 kg, less the 736 N it lifts.
+    constexpr float restingPower = 91.0f;
+    const bool isRunning = vitals.pace > 2.2f;  // where people break into a run
+    const float uphill = std::max(vitals.climb, 0.0f);
+    const float snowEffort =
+        isIndoors ? 1.0f
+                  : glm::mix(1.0f, 1.3f + 8.2f * Weather::snowDepth, Weather::snowCover);
+    const float movementHeat =
+        std::min(snowEffort * (isRunning ? 313.0f : 157.0f) * vitals.pace +
+                     ((isRunning ? 1410.0f : 2820.0f) - 736.0f) * uphill,
+                 Vitals::maxMovementHeat);
+
+    // Shivering gives way to exercise, runs out of fuel past 50% hunger and fails in deep cold.
+    const float food =
+        Vitals::hungerEnabled ? glm::clamp((100.0f - vitals.hunger) / 50.0f, 0.0f, 1.0f) : 1.0f;
+    const float core = vitals.coreTemperature;
+    const float shivering =
+        std::max(0.0f, Vitals::shiverPower * food *
+                               glm::clamp(Vitals::healthyTemperature - core, 0.0f, 1.0f) *
+                               glm::clamp((core - 30.0f) / 2.0f, 0.0f, 1.0f) -
+                           movementHeat);
+
+    // Warmest at 15:00. Clouds even out day and night.
+    const float hourAngle = glm::two_pi<float>() * (SunHelper::timeOfDay - 0.625f);
+    const float outdoorTemperature =
+        Vitals::meanAirTemperature +
+        Vitals::dailySwing * (1.0f - 0.5f * Weather::overcast) * std::cos(hourAngle) -
+        Vitals::snowfallChill * Weather::overcast * Weather::snowShare -
+        0.0065f * (feet.y - DebugState::seaLevel);
+    const float airTemperature = isIndoors ? Vitals::lodgeTemperature : outdoorTemperature;
+
+    // Direct sunlight in W/m2, weaker the more air a low sun crosses.
+    const auto& sun = Registry.get<SunState>(ModelRegistry.getEntity("sun"));
+    const float sunHeight = glm::normalize(sun.position).y;  // sun.elevation only sets colors
+    float sunFlux = 0.0f;
+    if (sunHeight > 0.0f && !isIndoors) {
+        sunFlux = 1353.0f * std::pow(0.7f, std::pow(1.0f / sunHeight, 0.678f)) * sun.cloudDimming;
+    }
+
+    constexpr float skinArea = 1.9f;  // m2
+    const glm::vec2 wind =
+        isIndoors ? glm::vec2(0.0f) : glm::vec2(Weather::rainVelocity.x, Weather::rainVelocity.z);
+    const float airSpeed = std::max(glm::length(wind - travel), 0.1f);
+    const float convection = 8.3f * std::pow(airSpeed, 0.6f);  // W/m2K
+    const float surfaceTransfer = convection + 4.5f;           // with what radiates away
+
+    // Each flux is scaled by how much of the body faces it and how much of it is absorbed.
+    const float absorbed = 0.7f * 0.4f * sunFlux + 0.95f * 0.6f * fireFlux;
+    const float feltTemperature = airTemperature + absorbed / (skinArea * surfaceTransfer);
+
+    // Resistances in m2K/W; 0.11 is the body with its blood drawn in from the skin.
+    const float clothing = 0.155f * insulation * (1.0f - 0.6f * vitals.soaked);
+    const float dryLoss =
+        skinArea * (core - feltTemperature) / (0.11f + clothing + 1.0f / surfaceTransfer);
+
+    // The body pays for half of the evaporation; sun and fire pay for any drying they add.
+    const float saturation =
+        0.611f * std::exp(17.3f * airTemperature / (airTemperature + 237.3f));  // kPa
+    const float dryness = 0.3f * saturation;  // at 70% humidity
+    const float evaporation =
+        0.5f * 16.5f * convection * skinArea * vitals.soaked * dryness;
+
+    // Breathing carries off 15%.
+    float netHeat = 0.85f * (restingPower + movementHeat + shivering) - dryLoss - evaporation;
+    if (Items.getTorchTime() > 0.0f) netHeat += Vitals::torchPower;
+
+    // Any heat beyond what holds 37 degrees is shed, so the body never overheats.
+    constexpr float heatCapacity = 75.0f * 3490.0f;  // J/K
+    vitals.coreTemperature =
+        glm::clamp(core + netHeat * Vitals::thermalTimeScale / heatCapacity * deltaTime,
+                   Vitals::lowestTemperature, Vitals::healthyTemperature);
+
+    const float harm = glm::clamp(
+        (Vitals::harmfulTemperature - vitals.coreTemperature) /
+            (Vitals::harmfulTemperature - Vitals::lowestTemperature), 0.0f, 1.0f);
+    vitals.health = std::max(0.0f, vitals.health - Vitals::freezingDamage * harm * deltaTime);
 }
 
 void CharacterController::createNewCharacter(const std::string& name) {

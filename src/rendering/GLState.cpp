@@ -1,10 +1,13 @@
 #include "GLState.hpp"
 
+#include <tracy/Tracy.hpp>
+
 #include "DebugState.hpp"
 
 namespace GLState {
 
 void applyState(RenderLayer layer, const GLStateFlags& required) {
+    ZoneScoped;
     // DebugState::layerStates always has an entry per layer (eagerly seeded from
     // GLStateFlags::forLayer() at startup), so unless a checkbox in the debug panel's Rendering
     // tab has been touched for this specific layer, `effective` ends up identical to `required`.
@@ -13,7 +16,10 @@ void applyState(RenderLayer layer, const GLStateFlags& required) {
     effective.wireframe = debug.wireframe;
     effective.depthTest = debug.depthTest;
     effective.depthMask = debug.depthMask;
-    effective.cullFace = debug.cullFace;
+    // Only once toggled: a model can differ from its layer, as the lodge's two-sided walls do.
+    if (debug.cullFace != GLStateFlags::forLayer(layer).cullFace) {
+        effective.cullFace = debug.cullFace;
+    }
     effective.blend = debug.blend;
     effective.depthClamp = debug.depthClamp;
 
@@ -21,6 +27,7 @@ void applyState(RenderLayer layer, const GLStateFlags& required) {
 }
 
 void applyState(const GLStateFlags& explicitState, bool force) {
+    ZoneScoped;
     const GLStateFlags& effective = explicitState;
     GLStateFlags& current = GLState::current;
 

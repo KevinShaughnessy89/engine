@@ -1,0 +1,6 @@
+[
+    {"makes": "StoneAxe", "from": {"Stick": 2, "Stone": 1}},
+    {"makes": "Stick", "count": 4, "from": {"Log": 1}},
+    {"makes": "Torch", "count": 2, "from": {"Stick": 2, "MooseHide": 1}},
+    {"makes": "HideCoat", "from": {"MooseHide": 2}}
+]

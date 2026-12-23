@@ -4,6 +4,7 @@
 
 #include "character/PoseUtils.hpp"
 #include "character/TwoBoneIK.hpp"
+#include "collision/MeshCollider.hpp"
 #include "components/rendering/FootIKRig.hpp"
 #include "components/rendering/FootIKState.hpp"
 #include "core/Core.hpp"
@@ -152,6 +153,20 @@ inline void IKFootCorrect(SkeletonComponent& skeleton, const FootIKRig& rig, Foo
         invModelRotation * Chunks.sampleBakedNormal(leftFootWorld.x, leftFootWorld.z));
     glm::vec3 rightNormalModel = glm::normalize(
         invModelRotation * Chunks.sampleBakedNormal(rightFootWorld.x, rightFootWorld.z));
+
+    // A building's floor counts as the ground when it lies higher.
+    for (bool isLeft : {true, false}) {
+        const glm::vec3& foot = isLeft ? leftFootWorld : rightFootWorld;
+        float& ground = isLeft ? leftTerrainHeightWorld : rightTerrainHeightWorld;
+        float floor;
+        if (!MeshCollider::findFloor(foot, foot.y - 0.5f, foot.y + MeshCollider::stepHeight,
+                                     floor) ||
+            floor <= ground)
+            continue;
+        ground = floor;
+        (isLeft ? leftNormalModel : rightNormalModel) =
+            glm::normalize(invModelRotation * glm::vec3(0.f, 1.f, 0.f));
+    }
 
     float leftAnkleTargetWorld = leftTerrainHeightWorld + modelScale * rig.leftAnkleHeight;
     float rightAnkleTargetWorld = rightTerrainHeightWorld + modelScale * rig.rightAnkleHeight;

@@ -61,8 +61,10 @@ void main() {
     vec3 kD = vec3(1.0) - F;
     vec3 diffuse = kD * albedo / PI;
 
-    vec3 ambient = irradiance * albedo * ambientStrength;
-    vec3 direct = diffuse * lightColor * NdotL;
+    // Stands in for CrownLight in instancedModel.vert, and for its leaves' sky sheen.
+    float crownLight = mix(0.55, 1.0, smoothstep(0.2, 0.8, TexCoords.y));
+    vec3 ambient = irradiance * (albedo + 0.04) * ambientStrength * crownLight;
+    vec3 direct = diffuse * lightColor * NdotL * mix(0.6, 1.0, crownLight);
 
     FragColor = vec4(ambient + direct, texColor.a);
 }

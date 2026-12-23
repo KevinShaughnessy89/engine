@@ -6,6 +6,7 @@
 
 #include "collision/CollisionManager.hpp"
 #include "collision/KinematicResolver.hpp"
+#include "collision/MeshCollider.hpp"
 #include "collision/ResolvedConstraint.hpp"
 #include "collision/TrunkGrid.hpp"
 #include "components/collision/ShapeData.hpp"
@@ -19,12 +20,13 @@
 #include "rendering/CameraConstants.hpp"
 #include "rendering/CameraController.hpp"
 #include "rendering/CameraMode.hpp"
+#include "vehicle/VehicleManager.hpp"
 // Gravity, grounding, collision resolution, and the velocity/collider bookkeeping derived from
 // the resolved position, for every KinematicBody in the registry. Facing (yaw) is written
 // directly by MovementController, not synced from anywhere here.
 void KinematicController::update(double deltaTime) {
     for (auto entity : Registry.view<KinematicBody>()) {
-        updateBody(entity, deltaTime);
+        if (!Vehicles.isRider(entity)) updateBody(entity, deltaTime);
     }
 }
 
@@ -97,6 +99,14 @@ void KinematicController::updateBody(entt::entity entity, double deltaTime) {
         }
     }
 
+    Vehicles.pushOut(body.targetPosition, body.colliderRadius, body.colliderHeight);
+
+    const MeshCollider::Move move =
+        MeshCollider::slide(body.position, body.targetPosition, body.colliderRadius,
+                            body.colliderHeight, body.isGrounded);
+    body.targetPosition = move.position;
+    if (move.hitCeiling) body.verticalVelocity = std::min(body.verticalVelocity, 0.0f);
+
     CandidateSet candidates = Collision.getCandidates(body.targetPosition);
 
     std::vector<uint32_t> combinedCandidates;
@@ -108,6 +118,16 @@ void KinematicController::updateBody(entt::entity entity, double deltaTime) {
 
     ResolvedConstraint resolvedConstraint = KinematicResolver::resolveCollisionConstraint(
         body.targetPosition, combinedCandidates, body, deltaTime);
+    // On a floor, only ground that comes up through it counts, or the body would snap down to it.
+    if (move.isStanding && resolvedConstraint.position.y <= move.position.y) {
+        resolvedConstraint = ResolvedConstraint{move.position, true};
+    } else if (resolvedConstraint.position.y < move.position.y &&
+               MeshCollider::slide(move.position, resolvedConstraint.position, body.colliderRadius,
+                                   body.colliderHeight, false)
+                   .isStanding) {
+        // The ground is out of reach under a floor, so fall to that instead.
+        resolvedConstraint = ResolvedConstraint{move.position, false};
+    }
 
     body.isGrounded = resolvedConstraint.isGrounded;
     body.position = resolvedConstraint.position;

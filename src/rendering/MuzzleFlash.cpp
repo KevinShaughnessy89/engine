@@ -1,6 +1,8 @@
 #include "rendering/MuzzleFlash.hpp"
 
 #include <glm/gtc/random.hpp>
+#include <tracy/Tracy.hpp>
+#include <tracy/TracyOpenGL.hpp>
 
 #include "components/rendering/ViewState.hpp"
 #include "core/Core.hpp"
@@ -36,6 +38,7 @@ std::vector<FlashParticle> particles;
 namespace MuzzleFlash {
 
 void burst(const glm::vec3& muzzle, const glm::vec3& forward) {
+    ZoneScoped;
     for (int i = 0; i < flashPuffs + sparksPerBurst; i++) {
         if (particles.size() >= maxParticles) return;
         const bool isFlash = i < flashPuffs;
@@ -60,6 +63,7 @@ void burst(const glm::vec3& muzzle, const glm::vec3& forward) {
 }
 
 void update(float deltaTime, const glm::vec3& muzzle, const glm::vec3& forward) {
+    ZoneScoped;
     for (FlashParticle& p : particles) {
         // The first update only starts the clock, so a slow frame can't skip the flash entirely.
         const float step = p.age < 0.0f ? 0.0f : deltaTime;
@@ -75,7 +79,9 @@ void update(float deltaTime, const glm::vec3& muzzle, const glm::vec3& forward) 
 }
 
 void render() {
+    ZoneScoped;
     if (particles.empty()) return;
+    TracyGpuZone("MuzzleFlash");
 
     // Never freed: static teardown would run after the GL context is gone.
     static InstancedModel* quad = [] {

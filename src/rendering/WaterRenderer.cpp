@@ -1,5 +1,8 @@
 #include "WaterRenderer.hpp"
 
+#include <tracy/Tracy.hpp>
+#include <tracy/TracyOpenGL.hpp>
+
 #include "components/rendering/SunState.hpp"
 #include "components/rendering/ViewState.hpp"
 #include "core/Core.hpp"
@@ -21,6 +24,7 @@ GLuint copyFramebuffer = 0, colorCopy = 0, depthCopy = 0;
 int copyWidth = 0, copyHeight = 0;
 
 GLuint makeTarget(GLenum internalFormat, GLenum format, GLenum type, GLenum filter) {
+    ZoneScoped;
     GLuint texture;
     glGenTextures(1, &texture);
     glBindTexture(GL_TEXTURE_2D, texture);
@@ -34,6 +38,8 @@ GLuint makeTarget(GLenum internalFormat, GLenum format, GLenum type, GLenum filt
 
 // The water can't sample the buffer it draws into, so it reads this snapshot of the scene.
 void copyScene(const Renderer& renderer) {
+    TracyGpuZone("water: scene copy");
+    ZoneScoped;
     glActiveTexture(GL_TEXTURE0);
     if (DisplayState::sceneWidth() != copyWidth || DisplayState::sceneHeight() != copyHeight) {
         copyWidth = DisplayState::sceneWidth();
@@ -60,6 +66,7 @@ void copyScene(const Renderer& renderer) {
 namespace WaterRenderer {
 
 void render(ShaderProgram* shader, const Renderer& renderer) {
+    ZoneScoped;
     // The shader builds a smaller grid than this; drawing only that many left water missing.
     constexpr int drawnCells = 220 * 220;
     // Core profile needs a vertex array bound even though the shader reads none.
@@ -111,6 +118,7 @@ void render(ShaderProgram* shader, const Renderer& renderer) {
     flags.cullFace = false;  // visible from below too
     GLState::applyState(flags);
 
+    TracyGpuZone("water: draw");
     glBindVertexArray(vertexArray);
     glDrawArrays(GL_TRIANGLES, 0, 6 * drawnCells);
     glBindVertexArray(0);

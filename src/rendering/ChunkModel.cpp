@@ -35,6 +35,7 @@ ChunkModel::ChunkModel() : initialized(false) {
 ChunkModel::~ChunkModel() = default;
 
 void ChunkModel::teardown() {
+    ZoneScoped;
     glDeleteBuffers(1, &sharedVBO_lod0);
     glDeleteBuffers(1, &sharedVBO_lod1);
     glDeleteBuffers(1, &sharedVBO_lod2);
@@ -47,6 +48,7 @@ void ChunkModel::teardown() {
 }
 
 void ChunkModel::initialize(int collisionChunks, int renderOnlyChunks) {
+    ZoneScoped;
     if (initialized) teardown();
     initialized = true;
 
@@ -167,6 +169,7 @@ void ChunkModel::setLod(ChunkSlot& slot, int lod) {
 }
 
 std::vector<GLuint> ChunkModel::generateIndicesForLod(int indexCount) {
+    ZoneScoped;
     std::vector<GLuint> indices;
     int rowWidth = indexCount + 1;
     indices.reserve(indexCount * indexCount * 6);
@@ -191,6 +194,7 @@ std::vector<GLuint> ChunkModel::generateIndicesForLod(int indexCount) {
 }
 
 void ChunkModel::buildSharedIndices() {
+    ZoneScoped;
     std::vector<GLuint> indices_lod0 = generateIndicesForLod(TerrainConfig::triangleCount);
     sharedIndexCount_lod0 = indices_lod0.size();
     std::vector<GLuint> indices_lod1 =
@@ -271,6 +275,7 @@ void ChunkModel::unloadChunk(int slot) {
 }
 
 int ChunkModel::findSlot(const glm::vec3& aabbMin, int lod) const {
+    ZoneScoped;
     for (size_t i = 0; i < maxLoadedChunks; i++) {
         const ChunkSlot& s = slots[i];
         if (s.active && s.lod == lod && s.aabbMin.x == aabbMin.x && s.aabbMin.z == aabbMin.z) {

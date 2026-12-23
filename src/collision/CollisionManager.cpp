@@ -2,6 +2,7 @@
 
 #include "collision/CollisionResult.hpp"
 #include "collision/ContactManifold.hpp"
+#include "collision/MeshCollider.hpp"
 #include "collision/TrunkGrid.hpp"
 #include "collision/shapes/OBB.hpp"
 #include "collision/shapes/Sphere.hpp"
@@ -19,6 +20,7 @@
 #include "environment/GridHelper.hpp"
 #include "environment/TerrainConfig.hpp"
 #include "environment/TriangleManager.hpp"
+#include "vehicle/Vehicle.hpp"
 
 CandidateSet CollisionManager::getCandidates(const glm::vec3& position) {
     CandidateSet candidates;
@@ -123,6 +125,8 @@ static void findCharacterContacts(const std::vector<entt::entity>& dynamicObject
         CapsuleData capsule = body.capsule();
         bool isMoving = glm::length(body.velocity) > wakeSpeed;
         for (auto entity : dynamicObjects) {
+            // KinematicController keeps characters out of these, and one may be riding it.
+            if (Registry.all_of<Vehicle>(entity)) continue;
             const ShapeData& shape = Registry.get<ShapeData>(entity);
             float reach = 0.5f * capsule.height + boundingRadius(shape);
             if (glm::distance2(capsule.currentCenter, centerOf(shape)) > reach * reach) continue;
@@ -199,6 +203,31 @@ void CollisionManager::processCollisions() {
             for (const Trunk& trunk : trunks->findNear(centerOf(shape), boundingRadius(shape))) {
                 findCapsuleContacts(trunk.capsule(), entt::null, entity, manifolds);
             }
+        }
+
+        if (const auto* vehicle = Registry.try_get<Vehicle>(entity)) {
+            if (vehicle->groundedWheels > 0) sleep.isSupported = true;
+
+            // Buildings are bare triangles, which balls filling the box are enough to feel.
+            const auto& box = std::get<OBBData>(shape.data);
+            const float radius = std::min(box.halfExtents.x, box.halfExtents.y);
+            const glm::vec3 inner = box.halfExtents - radius;
+            ContactManifold walls(entt::null, entity);
+            walls.maxContacts = 6;
+            std::shared_lock lock(MeshCollider::mutex);
+            for (float x : {-1.0f, 1.0f}) {
+                for (float z : {-1.0f, 0.0f, 1.0f}) {
+                    const glm::vec3 center = box.currentCenter +
+                                             box.currentAxes[0] * (x * inner.x) +
+                                             box.currentAxes[2] * (z * inner.z);
+                    glm::vec3 point;
+                    if (!MeshCollider::findDeepest(center, radius, point)) continue;
+                    const float distance = glm::distance(center, point);
+                    if (distance < 1e-4f) continue;
+                    walls.addContactPoint(point, (center - point) / distance, radius - distance);
+                }
+            }
+            if (!walls.contacts.empty()) manifolds.push_back(std::move(walls));
         }
 
         ContactManifold manifold = findTerrainContacts(entity);

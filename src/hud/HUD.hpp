@@ -8,6 +8,7 @@
 #include "HungerCounter.hpp"
 #include "InventoryPanel.hpp"
 #include "PickupHighlight.hpp"
+#include "WarmthCounter.hpp"
 
 class HUD {
 
@@ -19,6 +20,7 @@ class HUD {
             compass.font = font;
             healthCounter.font = font;
             hungerCounter.font = font;
+            warmthCounter.font = font;
             enemyHealthCounter.font = font;
             pickupHighlight.font = font;
             inventoryPanel.font = font;
@@ -28,6 +30,7 @@ class HUD {
             for (HUDElement* element : {static_cast<HUDElement*>(&compass),
                                         static_cast<HUDElement*>(&healthCounter),
                                         static_cast<HUDElement*>(&hungerCounter),
+                                        static_cast<HUDElement*>(&warmthCounter),
                                         static_cast<HUDElement*>(&enemyHealthCounter),
                                         static_cast<HUDElement*>(&pickupHighlight),
                                         static_cast<HUDElement*>(&crosshair),
@@ -42,6 +45,7 @@ class HUD {
         Compass compass;
         HealthCounter healthCounter;
         HungerCounter hungerCounter;
+        WarmthCounter warmthCounter;
         EnemyHealthCounter enemyHealthCounter;
         PickupHighlight pickupHighlight;
         Crosshair crosshair;

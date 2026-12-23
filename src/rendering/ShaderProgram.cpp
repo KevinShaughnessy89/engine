@@ -2,12 +2,14 @@
 
 #include <fstream>
 #include <set>
+#include <tracy/Tracy.hpp>
 
 #include "UniformName.hpp"
 #include "core/PrecompiledHeader.hpp"
 
 namespace {
 void appendSource(const std::string& path, std::set<std::string>& included, std::string& source) {
+    ZoneScoped;
     std::ifstream file(Config::ProjectRootDir + "/" + path);
     if (!file.is_open()) {
         std::cout << "ERROR::SHADER::FILE_NOT_SUCCESSFULLY_READ: " << path << std::endl;
@@ -36,6 +38,7 @@ void appendSource(const std::string& path, std::set<std::string>& included, std:
 }  // namespace
 
 std::string ShaderProgram::loadSource(const std::string& path) {
+    ZoneScoped;
     std::set<std::string> included;
     std::string source;
     appendSource(path, included, source);
@@ -212,6 +215,7 @@ GLint ShaderProgram::getUniformLocation(const char* name) {
 }
 
 void ShaderProgram::cacheActiveUniforms() {
+    ZoneScoped;
     GLint numUniforms = 0;
     glGetProgramiv(ID, GL_ACTIVE_UNIFORMS, &numUniforms);
 
@@ -230,6 +234,7 @@ void ShaderProgram::cacheActiveUniforms() {
 }
 
 void ShaderProgram::checkCompileErrors(GLuint shader, std::string type) {
+    ZoneScoped;
     GLint success;
     GLchar infoLog[1024];
     if (type != "PROGRAM") {

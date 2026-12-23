@@ -1,5 +1,7 @@
 #include "DisplayManager.hpp"
 
+#include <tracy/Tracy.hpp>
+
 #include "ComputeShader.hpp"
 #include "Model.hpp"
 #include "ShaderProgram.hpp"
@@ -7,7 +9,6 @@
 #include "core/Core.hpp"
 #include "core/PrecompiledHeader.hpp"
 #include "rendering/Renderer.hpp"
-
 
 DisplayManager::DisplayManager() {
     orthographicMatrix = glm::ortho(0.0f, (float)Config::SCREEN_WIDTH, 0.0f,
@@ -28,12 +29,14 @@ void DisplayManager::init() {
 }
 
 void DisplayManager::updateProjectionMatrices(int screenWidth, int screenHeight) {
+    ZoneScoped;
     orthographicMatrix =
         glm::ortho(0.0f, (float)screenWidth, 0.0f, (float)screenHeight, -1.0f, 1.0f);
     updatePerspectiveMatrix();
 }
 
 void DisplayManager::updatePerspectiveMatrix() {
+    ZoneScoped;
     DisplayState::perspectiveMatrix =
         glm::perspective(glm::radians(DisplayState::perspectiveFOV), DisplayState::aspect,
                          DisplayState::nearPlane, DisplayState::farPlane);
@@ -47,6 +50,7 @@ void DisplayManager::setAspectValues(float frameBufferWidth, float frameBufferHe
 }
 
 void DisplayManager::loadShaders() {
+    ZoneScoped;
     modelShader = new ShaderProgram(Config::modelVertexPath, Config::modelFragmentPath);
     animatedModelShader =
         new ShaderProgram(Config::animatedModelVertexPath, Config::modelFragmentPath);
@@ -166,6 +170,7 @@ void DisplayManager::setPerspectiveProjection() {
 }
 
 void DisplayManager::render(double deltaTime) {
+    ZoneScoped;
     Display.getRenderer().renderBatches(deltaTime);
 }
 

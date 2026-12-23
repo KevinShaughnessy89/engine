@@ -14,7 +14,7 @@ class SunHelper {
 
     // 0 to 1 through the day: 0 is midnight, 0.5 is noon.
     inline static float timeOfDay = 0.3f;
-    static constexpr float dayDuration = 500.0f;  // seconds for a full day/night cycle
+    static constexpr float dayDuration = 7200.0f;  // seconds for a full day/night cycle; slower means fewer shadow redraws
 
     static void advanceTime(float deltaTime) {
         timeOfDay = std::fmod(timeOfDay + deltaTime / dayDuration, 1.0f);

@@ -78,6 +78,7 @@ glm::vec3 Model::getMinCoordinates() {
 
 void Model::createMesh(std::vector<MeshVertex>& vertices, std::vector<unsigned int>& indices,
                        std::vector<Texture*>& textures) {
+    ZoneScoped;
     if (std::any_of(textures.begin(), textures.end(), [](Texture* t) { return t == nullptr; })) {
         std::cout << "Warning: texture is null or textures vector is empty." << std::endl;
         return;
@@ -87,6 +88,7 @@ void Model::createMesh(std::vector<MeshVertex>& vertices, std::vector<unsigned i
 }
 
 glm::vec3 Model::calculateCentroid(const std::vector<std::unique_ptr<Mesh>>& meshes) {
+    ZoneScoped;
     if (meshes.empty()) {
         return glm::vec3(1.0f);
     }
@@ -115,6 +117,7 @@ glm::vec3 Model::calculateCentroid(const std::vector<std::unique_ptr<Mesh>>& mes
 }
 
 glm::mat3 Model::calculatePrincipalAxes(const std::vector<std::unique_ptr<Mesh>>& meshes) {
+    ZoneScoped;
     if (meshes.empty()) {
         return glm::mat3(1.0f);
     }
@@ -168,6 +171,7 @@ size_t Model::getNextID() {
 }
 
 GeometricData Model::calculateGeometricData() {
+    ZoneScoped;
     GeometricData geoData;
     geoData.min = getMinCoordinates();
     geoData.max = getMaxCoordinates();
@@ -190,6 +194,7 @@ void Model::useTriangleStrips(bool value) {
 }
 
 void Model::generateFallbackModel() {
+    ZoneScoped;
     auto newMesh = std::make_unique<Mesh>();
     newMesh->setCube();
 

@@ -1,5 +1,8 @@
 #include "ImageBasedLighting.hpp"
 
+#include <tracy/Tracy.hpp>
+#include <tracy/TracyOpenGL.hpp>
+
 #include "SceneState.hpp"
 #include "core/Core.hpp"
 #include "environment/Weather.hpp"
@@ -20,11 +23,13 @@ const SunState& currentSun() {
 class CaptureState {
    public:
     CaptureState() : previous(GLState::current) {
+        ZoneScoped;
         GLState::setDepthTest(false);
         GLState::setCullFace(false);
         GLState::setBlend(false);
     }
     ~CaptureState() {
+        ZoneScoped;
         GLState::applyState(previous);
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         glViewport(0, 0, DisplayState::screenWidth, DisplayState::screenHeight);
@@ -36,6 +41,7 @@ class CaptureState {
 }  // namespace
 
 void ImageBasedLighting::init() {
+    ZoneScoped;
     // Filters across cube edges; without it blurry reflections show the cube's seams.
     glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
 
@@ -114,6 +120,7 @@ void ImageBasedLighting::init() {
 }
 
 void ImageBasedLighting::update() {
+    ZoneScoped;
     if (nextStep == refreshStepCount) {
         if (!isSkyOutdated()) return;
         nextStep = 0;
@@ -123,6 +130,7 @@ void ImageBasedLighting::update() {
 }
 
 void ImageBasedLighting::runRefreshStep(int step) {
+    ZoneScoped;
     if (step == 0) {
         generateEnvironmentMap();
     } else if (step == 1) {
@@ -141,6 +149,7 @@ bool ImageBasedLighting::isSkyOutdated() const {
 }
 
 GLuint ImageBasedLighting::createCubeMap(int size, int mipCount) {
+    ZoneScoped;
     GLuint cubeMap;
     glGenTextures(1, &cubeMap);
     glBindTexture(GL_TEXTURE_CUBE_MAP, cubeMap);
@@ -155,6 +164,7 @@ GLuint ImageBasedLighting::createCubeMap(int size, int mipCount) {
 }
 
 void ImageBasedLighting::renderToCube(ShaderProgram* shader, GLuint cubeMap, int mip, int size) {
+    ZoneScoped;
     static const glm::vec3 origin(0.0f);
     static const glm::mat4 projection = glm::perspective(glm::radians(90.0f), 1.0f, 0.1f, 10.0f);
     static const glm::mat4 faceViews[] = {
@@ -179,6 +189,8 @@ void ImageBasedLighting::renderToCube(ShaderProgram* shader, GLuint cubeMap, int
 }
 
 void ImageBasedLighting::generateEnvironmentMap() {
+    ZoneScoped;
+    TracyGpuZone("ibl: environment");
     capturedSun = currentSun();
     capturedOvercast = Weather::overcast;
 
@@ -199,6 +211,8 @@ void ImageBasedLighting::generateEnvironmentMap() {
 }
 
 void ImageBasedLighting::generateIrradianceMap() {
+    ZoneScoped;
+    TracyGpuZone("ibl: irradiance");
     ShaderProgram* shader = Display.getIrradianceShader();
     shader->use();
     shader->setInt("environmentMap", 0);
@@ -208,6 +222,8 @@ void ImageBasedLighting::generateIrradianceMap() {
 }
 
 void ImageBasedLighting::generatePrefilterMip(int mip) {
+    ZoneScoped;
+    TracyGpuZone("ibl: prefilter");
     ShaderProgram* shader = Display.getPrefilterShader();
     shader->use();
     shader->setInt("environmentMap", 0);
@@ -219,6 +235,7 @@ void ImageBasedLighting::generatePrefilterMip(int mip) {
 
 // Depends only on the lighting formula, never on the sky, so it's made once.
 void ImageBasedLighting::generateBrdfLUT() {
+    ZoneScoped;
     glGenTextures(1, &SceneState::brdfLUT);
     glBindTexture(GL_TEXTURE_2D, SceneState::brdfLUT);
     glTexStorage2D(GL_TEXTURE_2D, 1, GL_RG16F, brdfLUTSize, brdfLUTSize);

@@ -66,6 +66,7 @@ extern const std::string gBufferAlphaTestFragmentPath;
 extern const std::string gBufferImposterAlphaTestFragmentPath;
 extern const std::string ssaoVertexPath;
 extern const std::string ssaoFragmentPath;
+extern const std::string depthDownsampleFragmentPath;
 extern const std::string ssaoBlurVertexPath;
 extern const std::string ssaoBlurFragmentPath;
 
@@ -76,6 +77,8 @@ extern const std::string CameraPath;
 extern const std::string EnvironmentPath;
 extern const std::string EnemyPath;
 extern const std::string ItemPath;
+extern const std::string VehiclePath;
+extern const std::string RecipePath;
 extern const std::string ModelsPath;
 
 extern const std::string ProjectRootDir;

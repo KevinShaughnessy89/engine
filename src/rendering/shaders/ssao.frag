@@ -17,7 +17,8 @@ const float radius = 1.0;
 const float bias = 0.05;
 const float aoStrength = 1.5;
 
-const int kernelSize = 16;  // must match generateKernel in OcclusionMapGenerator.cpp
+uniform float maxDistance;  // metres at which the effect has faded out
+uniform int kernelSize;  // at most the length of samples
 
 void main() {
     vec3 fragPos = texture(gPosition, TexCoords).xyz;
@@ -26,7 +27,8 @@ void main() {
     // are left at the glClear value (0,0,0), and normalize() of a zero vector is NaN -- which the
     // blur pass's box filter then spreads into every neighboring pixel's sum, corrupting far more
     // of the frame than just the empty pixels themselves.
-    if (dot(rawNormal, rawNormal) < 1e-6) {
+    float eyeDistance = length(fragPos);
+    if (dot(rawNormal, rawNormal) < 1e-6 || eyeDistance >= maxDistance) {
         FragColor = vec4(1.0);
         return;
     }
@@ -44,7 +46,9 @@ void main() {
     float occlusion = 0.0;
 
     for (int i = 0; i < kernelSize; ++i) {
-        vec3 samplePos = TBN * samples[i];
+        // Spread over whatever count is in use, with most samples close to the pixel.
+        float spread = float(i) / float(kernelSize);
+        vec3 samplePos = TBN * samples[i] * mix(0.1, 1.0, spread * spread);
         samplePos = fragPos + samplePos * radius;
 
         vec4 offset = vec4(samplePos, 1.0);
@@ -61,5 +65,6 @@ void main() {
 
     occlusion = 1.0 - (occlusion / float(kernelSize));
     float ao = pow(occlusion, aoStrength);
+    ao = mix(ao, 1.0, smoothstep(0.7 * maxDistance, maxDistance, eyeDistance));
     FragColor = vec4(ao, ao, ao, 1.0);
 }

@@ -14,6 +14,10 @@ struct Item {
     bool startsFires = false;         // using it lights a campfire
     const Item* cooksInto = nullptr;  // what a campfire turns it into; null can't be cooked
     float hungerRestored = 0.0f;  // percentage points eating one takes off; 0 is not food
+    float burnTime = 0.0f;        // s one keeps a campfire going; 0 is not fuel
+    float torchTime = 0.0f;       // s it gives light once used; 0 is not a torch
+    float insulation = 0.0f;      // clo it adds while carried
+    bool chopsTrees = false;
 };
 
 // An item lying in the world, as a component.

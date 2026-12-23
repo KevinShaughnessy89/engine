@@ -48,6 +48,8 @@ class InstancedMesh : public Mesh {
     // More than 0 when the leaves are separate four-corner cards in random order, so that drawing
     // only the first part thins them evenly. Their tangents then hold each card's center.
     int leafCards = 0;
+    glm::vec3 crownCenter{0.0f};  // the box around those centers
+    glm::vec3 crownRadii{1.0f};
     static constexpr int minLeafCards = 700;      // kept at any distance
     static constexpr int shadowLeafCards = 2300;  // the most that cast shadows
     // Instances sorted nearest first, in runs that draw the same number of leaves.

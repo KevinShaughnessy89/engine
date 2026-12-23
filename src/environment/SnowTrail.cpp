@@ -4,11 +4,14 @@
 
 #include "character/CharacterController.hpp"
 #include "components/physics/KinematicBody.hpp"
+#include "components/physics/PhysicsComponents.hpp"
 #include "components/rendering/FootIKRig.hpp"
 #include "components/rendering/SkeletonComponent.hpp"
 #include "core/Core.hpp"
 #include "environment/ChunkManager.hpp"
+#include "environment/Lodge.hpp"
 #include "environment/Weather.hpp"
+#include "items/Campfire.hpp"
 #include "rendering/DebugState.hpp"
 #include "rendering/UniformUpdater.hpp"
 
@@ -25,11 +28,13 @@ bool hasTracks = false;
 float fillOwed = 0.0f;  // steps of filling in not yet applied
 int fillStep = 0;       // steps the current pass takes off
 int fillRow = texels;   // next row of that pass
+float untilMelting = 0.0f;  // seconds before fires next clear the snow around them
 }  // namespace
 
 namespace SnowTrail {
 
 float fallenDepth(float x, float z, float groundHeight) {
+    if (Lodge::covers(x, z)) return 0.0f;
     const float aboveSea =
         DebugState::showWater ? groundHeight - DebugState::seaLevel : groundHeight + 1.0e9f;
     return Weather::snowDepth * Weather::snowCover *
@@ -195,6 +200,53 @@ void update(float deltaTime) {
                             (1.0f - std::min(texel.x * unit / depth, 1.0f));
                         texel.y = std::max(texel.y, static_cast<uint8_t>(bank / unit + 0.5f));
                     }
+                    changed |= texel != before;
+                }
+            }
+            if (changed) {
+                upload(min, size);
+                hasTracks = true;
+            }
+        }
+    }
+
+    // Fires melt a bowl down to the ground, redone as more snow falls into it.
+    untilMelting -= deltaTime;
+    if (!melted && untilMelting <= 0.0f) {
+        untilMelting = 0.25f;
+        for (auto entity : Registry.view<Campfire>()) {
+            const auto& fire = Registry.get<Campfire>(entity);
+            if (fire.isHearth || fire.strength() <= 0.0f) continue;
+            const glm::vec3 base = Registry.get<Position>(entity).current;
+            const glm::vec2 middle(base.x, base.z);
+            const glm::vec2 fromCenter = glm::abs(middle - center);
+            if (std::max(fromCenter.x, fromCenter.y) > 0.5f * windowSize - 5.0f) continue;
+            const float depth = std::min(fallenDepth(base.x, base.z, base.y), range);
+            if (depth < unit) continue;
+
+            const float slope = 0.25f + 1.2f * depth;
+            const float reach = 1.12f * fire.meltRadius + slope;
+            const glm::ivec2 min(glm::floor((middle - reach) / texelSize));
+            const glm::ivec2 size = glm::ivec2(glm::ceil((middle + reach) / texelSize)) - min;
+            bool changed = false;
+            for (int z = min.y; z < min.y + size.y; z++) {
+                for (int x = min.x; x < min.x + size.x; x++) {
+                    const glm::vec2 point = (glm::vec2(x, z) + 0.5f) * texelSize - middle;
+                    const float distance = glm::length(point);
+                    if (distance > reach) continue;
+                    // Wavers with direction, so the edge isn't a perfect circle.
+                    const float angle = std::atan2(point.y, point.x);
+                    const float bare =
+                        fire.meltRadius * (1.0f + 0.07f * std::sin(3.0f * angle + base.x) +
+                                           0.05f * std::sin(7.0f * angle + base.z));
+                    const float snowLeft = glm::smoothstep(bare, bare + slope, distance);
+                    // The full range means bare ground to snowMelted in snowCover.glsl.
+                    const float pressed =
+                        distance < bare ? range : 0.85f * depth * (1.0f - snowLeft);
+                    glm::u8vec2& texel = texelAt(x, z);
+                    const glm::u8vec2 before = texel;
+                    texel.x = std::max(texel.x, static_cast<uint8_t>(pressed / unit + 0.5f));
+                    texel.y = static_cast<uint8_t>(texel.y * snowLeft);
                     changed |= texel != before;
                 }
             }

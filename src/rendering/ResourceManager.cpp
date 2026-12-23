@@ -1,5 +1,7 @@
 #include "ResourceManager.hpp"
 
+#include <tracy/Tracy.hpp>
+
 #include "collision/shapes/ColliderFactory.hpp"
 #include "components/rendering/Renderable.hpp"
 #include "core/Config.hpp"
@@ -60,6 +62,7 @@ ResourceManager::ResourceManager() {
 }
 
 bool ResourceManager::loadJSONFromFile(const std::string& filename, rapidjson::Document& doc) {
+    ZoneScoped;
     std::ifstream file(filename);
     if (!file.is_open()) {
         std::cerr << "Error: Could not open file " << filename << std::endl;
@@ -79,6 +82,7 @@ bool ResourceManager::loadJSONFromFile(const std::string& filename, rapidjson::D
 
 std::unordered_set<ObjectAsset> ResourceManager::parseObjectsFromJSON(
     const rapidjson::Document& doc) {
+    ZoneScoped;
     std::unordered_set<ObjectAsset> objects;
     const rapidjson::Value& objectsArray = doc;
 
@@ -113,6 +117,7 @@ std::unordered_set<ObjectAsset> ResourceManager::parseObjectsFromJSON(
 
 std::unordered_set<ProjectileAsset> ResourceManager::parseProjectilesFromJSON(
     const rapidjson::Document& doc) {
+    ZoneScoped;
     std::unordered_set<ProjectileAsset> projectiles;
     const rapidjson::Value& projectileArray = doc;
 
@@ -145,6 +150,7 @@ std::unordered_set<ProjectileAsset> ResourceManager::parseProjectilesFromJSON(
 
 std::unordered_set<EnvironmentAsset> ResourceManager::parseEnvironmentFromJSON(
     const rapidjson::Document& doc) {
+    ZoneScoped;
     std::unordered_set<EnvironmentAsset> environment;
     const rapidjson::Value& environmentArray = doc;
     for (rapidjson::SizeType i = 0; i < environmentArray.Size(); i++) {
@@ -196,6 +202,7 @@ std::unordered_set<EnvironmentAsset> ResourceManager::parseEnvironmentFromJSON(
 
 std::unordered_set<LightAsset> ResourceManager::parseLightSourcesFromJSON(
     const rapidjson::Document& doc) {
+    ZoneScoped;
     std::unordered_set<LightAsset> lights;
     const rapidjson::Value& lightArray = doc;
 

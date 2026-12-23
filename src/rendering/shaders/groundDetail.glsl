@@ -1,6 +1,8 @@
 // Bumps too small for the terrain mesh. Shared so the ground, the occlusion pass and the grass roots
 // all agree on them, and so does the lighting.
 
+#include "lodge.glsl"
+
 uniform sampler2D textureDisplacement;
 uniform vec3 viewPos;
 
@@ -20,6 +22,7 @@ float detailVertexSpacing(float viewDistance) {
 
 // Height in world units, blurred to the given sample spacing so nothing finer than it aliases.
 float detailHeight(vec2 worldXZ, float spacing) {
+    if (underLodge(worldXZ)) return 0.0;
     float texelSize = DETAIL_TILE_SIZE / float(textureSize(textureDisplacement, 0).x);
     float height = textureLod(textureDisplacement, worldXZ / DETAIL_TILE_SIZE,
                               log2(max(spacing / texelSize, 1.0))).r;

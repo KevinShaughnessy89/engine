@@ -15,6 +15,7 @@
 #include "rendering/ModelLoader.hpp"
 #include "rendering/MuzzleFlash.hpp"
 #include "rendering/UniformUpdater.hpp"
+#include "vehicle/VehicleManager.hpp"
 
 void Weapon::init() {
     const auto& loaded = ModelRegistry.entities["AssaultRifle"];
@@ -128,6 +129,6 @@ void Weapon::mouseButtonEvent(int button, int action, int mods) {
     if (button != GLFW_MOUSE_BUTTON_LEFT || action != GLFW_PRESS) return;
     if (Game::state != GameState::RUNNING || Game::paused || Game::showInventory) return;
     if (ImGui::GetIO().WantCaptureMouse) return;
-    if (!CameraController::isFirstPerson()) return;
+    if (!CameraController::isFirstPerson() || Vehicles.isRiding()) return;
     fire();
 }

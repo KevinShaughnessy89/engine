@@ -21,6 +21,7 @@ struct Renderable {
     // CameraConstants::WORLD_FORWARD_AXIS -- applied on top of KinematicBody::orientation in
     // UniformUpdater::calculateModelMatrix. Set from models.json's "forwardOffsetDegrees".
     float forwardOffsetDegrees = 0.0f;
+    float maxDistance = std::numeric_limits<float>::infinity();  // m from the camera it's drawn to
 
     Renderable(Model* model, GLuint shaderID, RenderLayer layer, bool shouldRender = false,
               float forwardOffsetDegrees = 0.0f)

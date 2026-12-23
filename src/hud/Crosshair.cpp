@@ -1,19 +1,24 @@
-#include "core/PrecompiledHeader.hpp"
 #include "Crosshair.hpp"
 
+#include <glm/gtc/constants.hpp>
+#include <tracy/Tracy.hpp>
+
+#include "core/Core.hpp"
+#include "core/PrecompiledHeader.hpp"
 #include "rendering/CameraController.hpp"
+#include "vehicle/VehicleManager.hpp"
 #include "weapon/Weapon.hpp"
 
-#include <glm/gtc/constants.hpp>
-
 void Crosshair::update() {
+    ZoneScoped;
     const ImVec2& display = ImGui::GetIO().DisplaySize;
     position = glm::vec2(display.x, display.y) * 0.5f;
     spread = Weapon::recoil * 10.0f * uiScale();
 }
 
 void Crosshair::render() {
-    if (!CameraController::isFirstPerson()) return;
+    ZoneScoped;
+    if (!CameraController::isFirstPerson() || Vehicles.isRiding()) return;
 
     ImDrawList* drawList = ImGui::GetBackgroundDrawList();
     const float scale = uiScale();

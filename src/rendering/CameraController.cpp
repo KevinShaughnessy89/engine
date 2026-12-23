@@ -9,6 +9,7 @@
 #include "entt-main/src/entt/entt.hpp"
 #include "rendering/DisplayManager.hpp"
 #include "rendering/DisplayState.hpp"
+#include "vehicle/VehicleManager.hpp"
 
 entt::entity CameraController::activeCamera = entt::null;
 
@@ -42,7 +43,10 @@ void CameraController::updatePosition() {
     } else {
         const glm::vec3& feet = Registry.get<KinematicBody>(camState.targetEntity).position;
         if (camState.cameraMode == CameraMode::FIRST_PERSON) {
-            view.position = feet + CameraConstants::WORLD_UP_AXIS * CameraConstants::eyeHeight;
+            view.position =
+                Vehicles.isRiding()
+                    ? Vehicles.getEye()
+                    : feet + CameraConstants::WORLD_UP_AXIS * CameraConstants::eyeHeight;
         } else {
             view.position = feet - view.forward * CameraConstants::thirdPersonDistance +
                             CameraConstants::WORLD_UP_AXIS * CameraConstants::thirdPersonHeight;

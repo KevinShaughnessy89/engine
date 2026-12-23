@@ -2,6 +2,8 @@
 
 #include <tinyexr.h>
 
+#include <tracy/Tracy.hpp>
+
 #include "core/Core.hpp"
 #include "core/PrecompiledHeader.hpp"
 #include "rendering/ShaderProgram.hpp"
@@ -10,6 +12,7 @@
 namespace {
 // Keeps ground seen at a shallow angle from dropping to a blurry mip.
 void enableMaxAnisotropy(GLenum target) {
+    ZoneScoped;
     float maxAnisotropy = 1.0f;
     glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, &maxAnisotropy);
     glTexParameterf(target, GL_TEXTURE_MAX_ANISOTROPY_EXT, maxAnisotropy);
@@ -44,6 +47,7 @@ TextureDataMap::TextureDataMap(const std::vector<TextureData*>& textureData,
 }
 
 void TextureDataMap::loadTexture(const std::vector<TextureData*>& textureData) {
+    ZoneScoped;
     assert(textureData.size() == 1);
 
     glGenTextures(1, &textureID);
@@ -110,6 +114,7 @@ void TextureDataMap::loadTexture(const std::vector<TextureData*>& textureData) {
 }
 
 void TextureDataMap::bindTexture(ShaderProgram* shader, unsigned int textureUnit) {
+    ZoneScoped;
     glActiveTexture(GL_TEXTURE0 + textureUnit);
     glBindTexture(GL_TEXTURE_2D, textureID);
 
@@ -118,6 +123,7 @@ void TextureDataMap::bindTexture(ShaderProgram* shader, unsigned int textureUnit
 }
 
 void Texture2D::loadTexture(const std::vector<TextureData*>& textureData) {
+    ZoneScoped;
     assert(textureData.size() == 1);
 
     glGenTextures(1, &textureID);
@@ -179,6 +185,7 @@ void Texture2D::loadTexture(const std::vector<TextureData*>& textureData) {
 }
 
 void Texture2D::generateFallbackTexture() {
+    ZoneScoped;
     int size = 64;
     int checkerSize = 8;
 
@@ -205,6 +212,7 @@ void Texture2D::generateFallbackTexture() {
 }
 
 void TextureCube::loadTexture(const std::vector<TextureData*>& textureData) {
+    ZoneScoped;
     assert(textureData.size() == 6);
     GLenum faceText[6] = {GL_TEXTURE_CUBE_MAP_POSITIVE_X, GL_TEXTURE_CUBE_MAP_NEGATIVE_X,
                           GL_TEXTURE_CUBE_MAP_POSITIVE_Y, GL_TEXTURE_CUBE_MAP_NEGATIVE_Y,
@@ -247,6 +255,7 @@ void TextureCube::loadTexture(const std::vector<TextureData*>& textureData) {
 }
 
 void TextureCube::generateFallbackTexture() {
+    ZoneScoped;
     glGenTextures(1, &textureID);
     glBindTexture(GL_TEXTURE_CUBE_MAP, textureID);
     glObjectLabel(GL_TEXTURE, textureID, -1, name.c_str());
@@ -267,6 +276,7 @@ void TextureCube::generateFallbackTexture() {
 }
 
 void Texture2D::bindTexture(ShaderProgram* shader, unsigned int textureUnit) {
+    ZoneScoped;
     // Activate the desired texture unit
     glActiveTexture(GL_TEXTURE0 + textureUnit);
     assert(!uniform.empty() && "Texture uniform must be set before binding");
@@ -277,6 +287,7 @@ void Texture2D::bindTexture(ShaderProgram* shader, unsigned int textureUnit) {
 }
 
 void TextureCube::bindTexture(ShaderProgram* shader, unsigned int textureUnit) {
+    ZoneScoped;
     // Activate the desired texture unit
     glActiveTexture(GL_TEXTURE0 + textureUnit);
     assert(!uniform.empty() && "Texture uniform must be set before binding");
@@ -292,6 +303,7 @@ void Texture::setUniform(std::string uniform) {
 }
 
 void Texture::readAsData() {
+    ZoneScoped;
     glBindTexture(GL_TEXTURE_2D, textureID);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SRGB_DECODE_EXT, GL_SKIP_DECODE_EXT);
 
@@ -310,6 +322,7 @@ TextureDataArray2D::TextureDataArray2D(const std::string& name, int layerCount,
 }
 
 void TextureDataArray2D::loadTexture(const std::string& texturePath) {
+    ZoneScoped;
     const std::string stupidCode = "";
     TextureData* newTextureData = new TextureData(
         texturePath, stupidCode, name);  // should remove the filename arg for TextureData, rethink
@@ -354,6 +367,7 @@ void TextureDataArray2D::loadTexture(const std::string& texturePath) {
 }
 
 void TextureDataArray2D::bindTexture(ShaderProgram* shader, unsigned int textureUnit) {
+    ZoneScoped;
     glActiveTexture(GL_TEXTURE0 + textureUnit);
     glBindTexture(GL_TEXTURE_2D_ARRAY, textureID);
     assert(!uniform.empty() && "Texture uniform must be set before binding");
@@ -366,6 +380,7 @@ TextureArray2D::TextureArray2D(const std::string& name, int layerCount, const st
 }
 
 void TextureArray2D::loadTexture(const std::string& texturePath) {
+    ZoneScoped;
     const std::string stupidCode = "";
     TextureData* newTextureData = new TextureData(
         texturePath, stupidCode, name);  // should remove the filename arg for TextureData, rethink
@@ -420,6 +435,7 @@ void TextureArray2D::loadTexture(const std::string& texturePath) {
 }
 
 void TextureArray2D::bindTexture(ShaderProgram* shader, unsigned int textureUnit) {
+    ZoneScoped;
     glActiveTexture(GL_TEXTURE0 + textureUnit);
     glBindTexture(GL_TEXTURE_2D_ARRAY, textureID);
     assert(!uniform.empty() && "Texture uniform must be set before binding");

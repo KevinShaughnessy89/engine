@@ -23,5 +23,59 @@
         "icon": "cooked_moose_steak_icon",
         "maxStack": 10,
         "hungerRestored": 80
+    },
+    {
+        "UID": "Stick",
+        "name": "Stick",
+        "model": "Stick",
+        "icon": "stick_icon",
+        "maxStack": 20,
+        "burnTime": 40
+    },
+    {
+        "UID": "Log",
+        "name": "Log",
+        "model": "Log",
+        "icon": "log_icon",
+        "maxStack": 10,
+        "burnTime": 240
+    },
+    {
+        "UID": "Stone",
+        "name": "Stone",
+        "model": "Stone",
+        "icon": "stone_icon",
+        "maxStack": 20
+    },
+    {
+        "UID": "MooseHide",
+        "name": "Moose Hide",
+        "model": "MooseHide",
+        "icon": "moose_hide_icon",
+        "maxStack": 10
+    },
+    {
+        "UID": "StoneAxe",
+        "name": "Stone Axe",
+        "model": "StoneAxe",
+        "icon": "stone_axe_icon",
+        "maxStack": 1,
+        "chopsTrees": true
+    },
+    {
+        "UID": "Torch",
+        "name": "Torch",
+        "model": "Torch",
+        "icon": "torch_icon",
+        "maxStack": 5,
+        "torchTime": 300
+    },
+    {
+        "UID": "HideCoat",
+        "name": "Hide Coat",
+        "model": "HideCoat",
+        "icon": "hide_coat_icon",
+        "maxStack": 1,
+        "insulation": 2.0
     }
 ]

@@ -24,6 +24,7 @@
 #include "core/PrecompiledHeader.hpp"
 #include "entt-main/src/entt/entt.hpp"
 #include "environment/ChunkManager.hpp"
+#include "environment/Lodge.hpp"
 #include "environment/Weather.hpp"
 #include "rendering/BloodMist.hpp"
 #include "rendering/Flames.hpp"
@@ -43,13 +44,16 @@
 #include "rendering/ShaderProgram.hpp"
 #include "rendering/ShadowState.hpp"
 #include "rendering/Texture.hpp"
+#include "vehicle/VehicleManager.hpp"
 
 void Renderer::init() {
+    ZoneScoped;
     initializeFramebuffer();
     initializeQuad();
     initializeAxisLines();
     ShadowMapGenerator::init();
     OcclusionMapGenerator::init();
+    SceneDepth::init();
     imageBasedLighting.init();
 
     glGenBuffers(1, &boneSSBO);
@@ -59,6 +63,7 @@ void Renderer::init() {
 }
 
 void Renderer::updateFramebufferWindowSize() {
+    ZoneScoped;
     glBindTexture(GL_TEXTURE_2D, sceneTex);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, DisplayState::sceneWidth(),
                  DisplayState::sceneHeight(), 0, GL_RGBA, GL_FLOAT, NULL);
@@ -148,6 +153,7 @@ void printVariant(const std::string& name, const UniformValue& value) {
 }
 
 ShaderProgram* Renderer::useShader(ShaderType shaderType) {
+    ZoneScoped;
     ShaderProgram* shader = Display.getShaderProgramFromType(shaderType);
     shader->use();
     return shader;
@@ -161,8 +167,11 @@ void Renderer::cullInstances(InstancedRenderable& renderable, entt::entity entit
     ZoneScoped;
     ZoneValue(renderable.model->allInstances.size());
     visibleInstances.clear();
+    if (!outdoors.isVisible) return;
 
     const InstanceLOD* lod = Registry.try_get<InstanceLOD>(entity);
+    // Not tree imposters: testing thousands of them costs far more than drawing their quads.
+    const bool canBeHidden = renderable.layer == RenderLayer::InstancedObjects;
     std::array<glm::vec3, 6> planeNormals;
     for (int i = 0; i < 6; ++i) planeNormals[i] = glm::vec3(frustumPlanes[i]);
 
@@ -188,6 +197,10 @@ void Renderer::cullInstances(InstancedRenderable& renderable, entt::entity entit
                               bool isFar = distance2 >= lod->switchDistance * lod->switchDistance;
                               if (isFar != lod->isFarVariant) return;
                               if (distance2 < lod->nearDistance * lod->nearDistance) return;
+                          }
+                          if (canBeHidden && SceneDepth::hides(sphere)) {
+                              DebugState::hiddenInstances++;
+                              return;
                           }
                           visibleInstances.push_back(instance);
                       });
@@ -235,13 +248,19 @@ void Renderer::getBatches(
             if (t.layer == RenderLayer::Sun || t.layer == RenderLayer::Skybox) {
                 t.shouldRender = true;
             } else if (Registry.all_of<ViewModel>(entity)) {
-                t.shouldRender = CameraController::isFirstPerson();
+                t.shouldRender = CameraController::isFirstPerson() && !Vehicles.isRiding();
             } else if (shouldCull) {
                 glm::vec3 worldMin, worldMax;
                 transformAABBToWorld(UniformUpdater::calculateModelMatrix(entity),
                                      t.model->getMinCoordinates(), t.model->getMaxCoordinates(),
                                      worldMin, worldMax);
-                t.shouldRender = !shouldFrustrumCull(frustumPlanes, worldMin, worldMax);
+                // The lodge and whatever is in it can show without its openings.
+                const bool isIndoors = Lodge::overlaps(worldMin, worldMax);
+                t.shouldRender = !shouldFrustrumCull(isIndoors ? frustumPlanes : outdoors.planes,
+                                                     worldMin, worldMax);
+                if (glm::distance(cameraPosition, 0.5f * (worldMin + worldMax)) > t.maxDistance) {
+                    t.shouldRender = false;
+                }
             } else {
                 t.shouldRender = true;
             }
@@ -260,7 +279,7 @@ void Renderer::getBatches(
             DebugState::LayerRenderStats& stats = DebugState::layerRenderStats[renderData.layer];
 
             if (shouldCull && !renderData.model->allInstances.empty()) {
-                cullInstances(renderData, instancedEntity, frustumPlanes, frustumXZBounds,
+                cullInstances(renderData, instancedEntity, outdoors.planes, frustumXZBounds,
                               cameraPosition, visibleInstancesScratch);
                 auto distanceTo = [&](const InstancedMeshVertex& instance) {
                     return glm::distance(cameraPosition, instance.position);
@@ -304,7 +323,8 @@ void Renderer::getBatches(
             DebugState::LayerRenderStats& stats = DebugState::layerRenderStats[t.layer];
             for (auto& slot : t.model->slots) {
                 if (!slot.active) continue;
-                slot.shouldRender = !shouldFrustrumCull(frustumPlanes, slot.aabbMin, slot.aabbMax);
+                slot.shouldRender =
+                    !shouldFrustrumCull(outdoors.planes, slot.aabbMin, slot.aabbMax);
                 stats.submitted++;
                 if (slot.shouldRender) stats.rendered++;
             }
@@ -316,15 +336,18 @@ void Renderer::getBatches(
 void Renderer::renderBatches(double deltaTime) {
     ZoneScoped;
 
+    TracyGpuZone("scene and post");
     std::unordered_map<RenderLayer, std::vector<entt::entity>> batches;
     std::unordered_map<RenderLayer, std::vector<entt::entity>> instancedBatches;
 
     DebugState::layerRenderStats.clear();
+    DebugState::hiddenInstances = 0;
 
     // First, because the shadow and occlusion passes draw the same pose as the main one.
     AnimationRenderer::updateAnimationState(deltaTime, boneSSBO);
     Light.update();
     RainRenderer::uploadWeather();
+    updateOutdoorView();
 
     {
         ZoneScopedN("renderBatches: sky lighting");
@@ -346,6 +369,7 @@ void Renderer::renderBatches(double deltaTime) {
 
     // After the shadow pass, which fills the instance buffers with its own list, and before the
     // occlusion and main passes, which draw this camera-culled one.
+    SceneDepth::readBack();
     getBatches(batches, instancedBatches);
 
     {
@@ -361,6 +385,7 @@ void Renderer::renderBatches(double deltaTime) {
 
     glBindFramebuffer(GL_FRAMEBUFFER, sceneFBO);
     glViewport(0, 0, DisplayState::sceneWidth(), DisplayState::sceneHeight());
+    glClearColor(0.0f, 0.0f, 0.0f, 0.0f);  // alpha is the sun mask, and the sky isn't always drawn
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glEnable(GL_FRAMEBUFFER_SRGB);
 
@@ -368,7 +393,17 @@ void Renderer::renderBatches(double deltaTime) {
     // over it scales the mask down by how opaque it is instead of writing alpha of its own.
     glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE_MINUS_SRC_ALPHA);
 
-    const bool leafDepthPass = DebugState::leafDepthPass;
+    // Keeps the sky, ground and trees to the openings' pixels when that's all of them that shows.
+    auto frameOutdoors = [](bool isOutdoors) {
+        if (!isOutdoors || !outdoors.isFramed) {
+            glDisable(GL_SCISSOR_TEST);
+            return;
+        }
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(outdoors.frame.x, outdoors.frame.y, outdoors.frame.z, outdoors.frame.w);
+    };
+
+    const bool leafDepthPass = DebugState::leafDepthPass && outdoors.isVisible;
     if (leafDepthPass) {
         // Leaves overlap several deep, so their depth goes in first and only the front one is lit.
         // Being first of all, it also spares lighting the ground, grass and sky behind them.
@@ -402,17 +437,34 @@ void Renderer::renderBatches(double deltaTime) {
         ZoneText(layerName, strlen(layerName));
         TracyGpuZoneTransient(gpuLayerZone, layerName, true);
 
+        const bool isOutdoors =
+            currentBatch.layer == RenderLayer::Grass || currentBatch.layer == RenderLayer::Terrain ||
+            currentBatch.layer == RenderLayer::Skybox || currentBatch.layer == RenderLayer::Sun ||
+            currentBatch.layer == RenderLayer::TreeImposters ||
+            currentBatch.layer == RenderLayer::InstancedObjects;
+        if (isOutdoors && !outdoors.isVisible) continue;
+        frameOutdoors(isOutdoors);
+
         auto& renderableEntities = batches[currentBatch.layer];
         auto& instancedRenderableEntities = instancedBatches[currentBatch.layer];
 
+        // Before the water and weather, which don't hide what's behind them.
+        if (currentBatch.layer == RenderLayer::Weather) {
+            SceneDepth::capture(sceneDepthTex, sceneFBO);
+        }
         // Drawn once everything solid is down, so it blends over what is under the surface.
-        if (currentBatch.layer == RenderLayer::Weather && DebugState::showWater) {
+        if (currentBatch.layer == RenderLayer::Weather && DebugState::showWater &&
+            outdoors.isVisible) {
             WaterRenderer::render(Display.getWaterShader(), *this);
         }
         if (currentBatch.layer == RenderLayer::Weather) BloodMist::render();
         if (currentBatch.layer == RenderLayer::Weather) Flames::render();
         if (currentBatch.layer == RenderLayer::Weather) MuzzleFlash::render();
-        if (currentBatch.layer == RenderLayer::Weather) RainRenderer::render();
+        if (currentBatch.layer == RenderLayer::Weather && outdoors.isVisible) {
+            frameOutdoors(true);
+            RainRenderer::render();
+            frameOutdoors(false);
+        }
 
         ShaderProgram* shader = useShader(currentBatch.shaderType);
 
@@ -506,6 +558,7 @@ void Renderer::renderBatches(double deltaTime) {
             drawAxisLines(shader);
         }
     }
+    frameOutdoors(false);
     glBlendFunc(GLState::current.blendSrcFactor, GLState::current.blendDstFactor);
     {
         ZoneScopedN("renderBatches: blur");
@@ -515,6 +568,7 @@ void Renderer::renderBatches(double deltaTime) {
 }
 
 void Renderer::initializeQuad() {
+    ZoneScoped;
     float quadVertices[] = {
         // positions   // texCoords
         -1.0f, 1.0f, 0.0f, 1.0f, -1.0f, -1.0f, 0.0f, 0.0f, 1.0f, -1.0f, 1.0f, 0.0f,
@@ -540,6 +594,7 @@ void Renderer::initializeQuad() {
 }
 
 void Renderer::drawQuad() {
+    ZoneScoped;
     glBindVertexArray(quadVAO);
 
     glDrawArrays(GL_TRIANGLES, 0, 6);
@@ -550,6 +605,7 @@ void Renderer::drawQuad() {
 // attributes are just zeroed -- harmless, since model.frag no longer reads them) so drawing it
 // costs a VAO swap and no shader/program switch.
 void Renderer::initializeAxisLines() {
+    ZoneScoped;
     float axisLength = 500.0f;
     float axisVertices[] = {
         // position (vec4)             normal (vec3)      texCoords (vec2)
@@ -581,6 +637,7 @@ void Renderer::initializeAxisLines() {
 }
 
 void Renderer::drawAxisLines(ShaderProgram* shader) {
+    ZoneScoped;
     shader->setMat4("model", glm::mat4(1.0f));
     shader->setBool("useDiffuseMap", false);
     glBindVertexArray(axisVAO);
@@ -596,6 +653,7 @@ void Renderer::drawAxisLines(ShaderProgram* shader) {
 }
 
 void Renderer::initializeFramebuffer() {
+    ZoneScoped;
     // Scene framebuffer - just stores the rendered scene
     glGenFramebuffers(1, &sceneFBO);
     glBindFramebuffer(GL_FRAMEBUFFER, sceneFBO);
@@ -698,6 +756,7 @@ void Renderer::initializeFramebuffer() {
 }
 
 void Renderer::renderWithBlur() {
+    ZoneScoped;
     renderVolumetrics();
     blur();
     combine();
@@ -713,59 +772,65 @@ static void setMistUniforms(ShaderProgram* shader) {
 
 // Marches each quarter-size pixel's view ray through the shadow maps, then blurs away the jitter.
 void Renderer::renderVolumetrics() {
+    ZoneScoped;
     if (!DebugState::volumetricsEnabled) return;
     TracyGpuZone("volumetrics");
     GLState::setBlend(false);
     glBindFramebuffer(GL_FRAMEBUFFER, volumetricFBO[0]);
     glViewport(0, 0, volumetricWidth(), volumetricHeight());
 
-    ShaderProgram* shader = Display.getVolumetricShader();
-    shader->use();
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, sceneDepthTex);
-    shader->setInt("sceneDepth", 0);
-    glActiveTexture(GL_TEXTURE0 + ShadowState::shadowMapTextureUnit);
-    glBindTexture(GL_TEXTURE_2D_ARRAY, ShadowState::shadowTextureArray);
-    shader->setInt("shadowMapArray", ShadowState::shadowMapTextureUnit);
-    glActiveTexture(GL_TEXTURE0);
+    {
+        TracyGpuZone("volumetrics: march");
+        ShaderProgram* shader = Display.getVolumetricShader();
+        shader->use();
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, sceneDepthTex);
+        shader->setInt("sceneDepth", 0);
+        glActiveTexture(GL_TEXTURE0 + ShadowState::shadowMapTextureUnit);
+        glBindTexture(GL_TEXTURE_2D_ARRAY, ShadowState::shadowTextureArray);
+        shader->setInt("shadowMapArray", ShadowState::shadowMapTextureUnit);
+        glActiveTexture(GL_TEXTURE0);
 
-    const ViewState& view = Registry.get<ViewState>(CameraController::activeCamera);
-    glm::mat4 viewMatrix =
-        glm::lookAtRH(view.position, view.position + view.forward, CameraConstants::WORLD_UP_AXIS);
-    shader->setMat3("cameraBasis", glm::transpose(glm::mat3(viewMatrix)));
-    shader->setVec3("cameraPosition", view.position);
-    float tanHalfFovY = std::tan(glm::radians(DisplayState::perspectiveFOV) * 0.5f);
-    shader->setVec2("tanHalfFov", glm::vec2(tanHalfFovY * DisplayState::aspect, tanHalfFovY));
-    shader->setFloat("nearPlane", DisplayState::nearPlane);
-    shader->setFloat("farPlane", DisplayState::farPlane);
+        const ViewState& view = Registry.get<ViewState>(CameraController::activeCamera);
+        glm::mat4 viewMatrix = glm::lookAtRH(view.position, view.position + view.forward,
+                                             CameraConstants::WORLD_UP_AXIS);
+        shader->setMat3("cameraBasis", glm::transpose(glm::mat3(viewMatrix)));
+        shader->setVec3("cameraPosition", view.position);
+        float tanHalfFovY = std::tan(glm::radians(DisplayState::perspectiveFOV) * 0.5f);
+        shader->setVec2("tanHalfFov", glm::vec2(tanHalfFovY * DisplayState::aspect, tanHalfFovY));
+        shader->setFloat("nearPlane", DisplayState::nearPlane);
+        shader->setFloat("farPlane", DisplayState::farPlane);
 
-    // Same light the terrain gets: toward sun.position, at sun.directLight().
-    const SunState& sun = Registry.get<SunState>(ModelRegistry.getEntity("sun"));
-    glm::vec3 sunDirection =
-        glm::length(sun.position) > 0.0f ? glm::normalize(sun.position) : glm::vec3(0.0f);
-    shader->setVec3("sunDirection", sunDirection);
-    shader->setVec3("sunColor", sun.directLight());
+        // Same light the terrain gets: toward sun.position, at sun.directLight().
+        const SunState& sun = Registry.get<SunState>(ModelRegistry.getEntity("sun"));
+        glm::vec3 sunDirection =
+            glm::length(sun.position) > 0.0f ? glm::normalize(sun.position) : glm::vec3(0.0f);
+        shader->setVec3("sunDirection", sunDirection);
+        shader->setVec3("sunColor", sun.directLight());
 
-    // Rain and snow in the air scatter more light, which thickens the headlamp's beam.
-    const float falling = Weather::rain + Weather::snow;
-    shader->setFloat("density",
-                     DebugState::volumetricDensity * glm::mix(1.0f, 4.0f, falling));
-    shader->setFloat("maxDistance", DebugState::volumetricMaxDistance);
-    shader->setInt("stepCount", DebugState::volumetricSteps);
-    shader->setFloat("anisotropy", DebugState::volumetricAnisotropy);
-    shader->setFloat("spotScattering", DebugState::volumetricSpotScattering);
-    setMistUniforms(shader);
-    shader->setFloat("mistScattering", DebugState::mistScattering);
-    drawQuad();
+        // Rain and snow in the air scatter more light, which thickens the headlamp's beam.
+        const float falling = Weather::rain + Weather::snow;
+        shader->setFloat("density", DebugState::volumetricDensity * glm::mix(1.0f, 4.0f, falling));
+        shader->setFloat("maxDistance", DebugState::volumetricMaxDistance);
+        shader->setInt("stepCount", DebugState::volumetricSteps);
+        shader->setFloat("anisotropy", DebugState::volumetricAnisotropy);
+        shader->setFloat("spotScattering", DebugState::volumetricSpotScattering);
+        setMistUniforms(shader);
+        shader->setFloat("mistScattering", DebugState::mistScattering);
+        drawQuad();
+    }
 
     ShaderProgram* blurShader = Display.getBlurShader();
     blurShader->use();
     blurShader->setInt("image", 0);
-    for (int pass = 0; pass < 2; ++pass) {
-        glBindFramebuffer(GL_FRAMEBUFFER, volumetricFBO[1 - pass]);
-        blurShader->setBool("horizontal", pass == 0);
-        glBindTexture(GL_TEXTURE_2D, volumetricTex[pass]);
-        drawQuad();
+    {
+        TracyGpuZone("volumetrics: blur");
+        for (int pass = 0; pass < 2; ++pass) {
+            glBindFramebuffer(GL_FRAMEBUFFER, volumetricFBO[1 - pass]);
+            blurShader->setBool("horizontal", pass == 0);
+            glBindTexture(GL_TEXTURE_2D, volumetricTex[pass]);
+            drawQuad();
+        }
     }
 }
 
@@ -773,28 +838,35 @@ void Renderer::renderVolumetrics() {
 // leaves the glow square (the footprint of the blur itself); repeating it rounds the glow off into
 // a circle.
 void Renderer::blur() {
+    ZoneScoped;
     TracyGpuZone("bloom");
     // The blit carries the sun mask (in alpha) down to bloom size, into the buffer the blur starts
     // by overwriting.
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, sceneFBO);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, pingpongFBO[1]);
-    glBlitFramebuffer(0, 0, DisplayState::sceneWidth(), DisplayState::sceneHeight(), 0, 0,
-                      bloomWidth(), bloomHeight(), GL_COLOR_BUFFER_BIT, GL_LINEAR);
+    {
+        TracyGpuZone("bloom: downsample");
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, sceneFBO);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, pingpongFBO[1]);
+        glBlitFramebuffer(0, 0, DisplayState::sceneWidth(), DisplayState::sceneHeight(), 0, 0,
+                          bloomWidth(), bloomHeight(), GL_COLOR_BUFFER_BIT, GL_LINEAR);
+    }
     GLState::setBlend(false);
     glViewport(0, 0, bloomWidth(), bloomHeight());
 
     ShaderProgram* extractShader = Display.getBloomExtractShader();
     extractShader->use();
-    glBindFramebuffer(GL_FRAMEBUFFER, pingpongFBO[0]);
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, sceneTex);
-    extractShader->setInt("scene", 0);
-    glActiveTexture(GL_TEXTURE1);
-    glBindTexture(GL_TEXTURE_2D, pingpongTex[1]);
-    extractShader->setInt("sunMask", 1);
-    extractShader->setFloat("threshold", bloomThreshold);
-    extractShader->setFloat("knee", bloomKnee);
-    drawQuad();
+    {
+        TracyGpuZone("bloom: extract");
+        glBindFramebuffer(GL_FRAMEBUFFER, pingpongFBO[0]);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, sceneTex);
+        extractShader->setInt("scene", 0);
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_2D, pingpongTex[1]);
+        extractShader->setInt("sunMask", 1);
+        extractShader->setFloat("threshold", bloomThreshold);
+        extractShader->setFloat("knee", bloomKnee);
+        drawQuad();
+    }
     glActiveTexture(GL_TEXTURE0);
 
     ShaderProgram* blurShader = Display.getBlurShader();
@@ -803,17 +875,21 @@ void Renderer::blur() {
     glActiveTexture(GL_TEXTURE0);
     glViewport(0, 0, bloomWidth(), bloomHeight());
 
-    for (int pass = 0; pass < 2 * bloomBlurRounds; ++pass) {
-        int source = pass % 2;
-        glBindFramebuffer(GL_FRAMEBUFFER, pingpongFBO[1 - source]);
-        glClear(GL_COLOR_BUFFER_BIT);
-        blurShader->setBool("horizontal", source == 0);
-        glBindTexture(GL_TEXTURE_2D, pingpongTex[source]);
-        drawQuad();
+    {
+        TracyGpuZone("bloom: blur");
+        for (int pass = 0; pass < 2 * bloomBlurRounds; ++pass) {
+            int source = pass % 2;
+            glBindFramebuffer(GL_FRAMEBUFFER, pingpongFBO[1 - source]);
+            glClear(GL_COLOR_BUFFER_BIT);
+            blurShader->setBool("horizontal", source == 0);
+            glBindTexture(GL_TEXTURE_2D, pingpongTex[source]);
+            drawQuad();
+        }
     }
 }
 
 void Renderer::combine() {
+    ZoneScoped;
     TracyGpuZone("combine");
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glViewport(0, 0, windowWidth, windowHeight);
@@ -913,6 +989,62 @@ std::array<glm::vec4, 6> Renderer::getFrustrumPlanes() {
         p /= len;
     }
     return planes;
+}
+
+void Renderer::updateOutdoorView() {
+    ZoneScoped;
+    outdoors = {};
+    outdoors.planes = getFrustrumPlanes();
+    const ViewState& view = Registry.get<ViewState>(CameraController::activeCamera);
+    if (!Lodge::contains(view.position)) return;
+
+    // The bounds on screen of every window and the open door, from -1 to 1 each way.
+    const glm::mat4 toClip =
+        DisplayState::perspectiveMatrix * glm::lookAtRH(view.position, view.position + view.forward,
+                                                        CameraConstants::WORLD_UP_AXIS);
+    glm::vec2 low(std::numeric_limits<float>::max()), high(std::numeric_limits<float>::lowest());
+    outdoors.isVisible = false;
+    for (const std::array<glm::vec3, 4>& opening : Lodge::openings()) {
+        glm::vec2 openingLow(std::numeric_limits<float>::max());
+        glm::vec2 openingHigh(std::numeric_limits<float>::lowest());
+        for (int i = 0; i < 4; i++) {
+            const glm::vec4 corner = toClip * glm::vec4(opening[i], 1.0f);
+            const glm::vec4 next = toClip * glm::vec4(opening[(i + 1) % 4], 1.0f);
+            constexpr float nearest = 0.05f;
+            auto include = [&](const glm::vec4& clip) {
+                openingLow = glm::min(openingLow, glm::vec2(clip) / clip.w);
+                openingHigh = glm::max(openingHigh, glm::vec2(clip) / clip.w);
+            };
+            if (corner.w >= nearest) include(corner);
+            // An edge that runs past the camera is cut short; what's behind can't be projected.
+            if ((corner.w >= nearest) != (next.w >= nearest)) {
+                include(glm::mix(corner, next, (nearest - corner.w) / (next.w - corner.w)));
+            }
+        }
+        constexpr float slack = 0.01f;
+        openingLow = glm::max(openingLow - slack, glm::vec2(-1.0f));
+        openingHigh = glm::min(openingHigh + slack, glm::vec2(1.0f));
+        if (openingLow.x >= openingHigh.x || openingLow.y >= openingHigh.y) continue;
+        low = glm::min(low, openingLow);
+        high = glm::max(high, openingHigh);
+        outdoors.isVisible = true;
+    }
+    if (!outdoors.isVisible) {
+        outdoors.planes[0] = glm::vec4(0.0f, 0.0f, 0.0f, std::numeric_limits<float>::lowest());
+        return;
+    }
+
+    outdoors.planes[0] = glm::row(toClip, 0) - low.x * glm::row(toClip, 3);
+    outdoors.planes[1] = high.x * glm::row(toClip, 3) - glm::row(toClip, 0);
+    outdoors.planes[2] = glm::row(toClip, 1) - low.y * glm::row(toClip, 3);
+    outdoors.planes[3] = high.y * glm::row(toClip, 3) - glm::row(toClip, 1);
+    for (int i = 0; i < 4; i++) outdoors.planes[i] /= glm::length(glm::vec3(outdoors.planes[i]));
+
+    const glm::vec2 size(DisplayState::sceneWidth(), DisplayState::sceneHeight());
+    const glm::ivec2 first(glm::floor((0.5f * low + 0.5f) * size));
+    const glm::ivec2 last(glm::ceil((0.5f * high + 0.5f) * size));
+    outdoors.isFramed = true;
+    outdoors.frame = glm::ivec4(first, last - first);
 }
 
 std::array<glm::vec3, 8> Renderer::getFrustumCornersWorldSpace() {

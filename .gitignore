@@ -16,8 +16,10 @@
 !assets/projectiles.json
 !assets/enemies.json
 !assets/items.json
+!assets/recipes.json
 !assets/lights.json
 !assets/environment.json
+!assets/vehicles.json
 
 /build/*
 /build-asan/

@@ -41,6 +41,7 @@ InstancedMesh::InstancedMesh(std::vector<MeshVertex>&& vertices,
 }
 
 void InstancedMesh::setupMesh() {
+    ZoneScoped;
     if (meshSetup) {
         std::cout << "Mesh already set up, skipping setup." << std::endl;
         return;
@@ -179,8 +180,13 @@ void InstancedMesh::render(ShaderProgram* shader, int firstFreeTextureId, bool b
                                             GL_UNSIGNED_INT, 0, instanceCount, firstInstance);
     }
     for (const LeafBatch& batch : leafBatches) {
-        glDrawElementsInstancedBaseInstance(GL_TRIANGLES, batch.indexCount, GL_UNSIGNED_INT, 0,
-                                            batch.instanceCount, batch.firstInstance);
+        const GLuint first = std::max(batch.firstInstance, firstInstance);
+        const GLuint end = std::min(batch.firstInstance + batch.instanceCount,
+                                    firstInstance + instanceCount);
+        if (first >= end) continue;
+        glDrawElementsInstancedBaseInstance(GL_TRIANGLES,
+                                            std::min(batch.indexCount, indexLimit),
+                                            GL_UNSIGNED_INT, 0, end - first, first);
     }
     glBindVertexArray(0);
 }

@@ -49,6 +49,19 @@ void AudioController::loadSound(const std::string& name, const std::string& file
     soundMap[name] = Sound{name, sound, is3D, isLooping};
 }
 
+void AudioController::setLoopPoints(const std::string& name, unsigned int start,
+                                    unsigned int end) {
+    auto it = soundMap.find(name);
+    if (it == soundMap.end()) return;
+    FMOD_RESULT result =
+        it->second.soundPtr->setLoopPoints(start, FMOD_TIMEUNIT_PCM, end, FMOD_TIMEUNIT_PCM);
+    if (result != FMOD_OK) {
+        std::cerr << "Error setting loop points of sound " << name << std::endl;
+        return;
+    }
+    it->second.hasLoopPoints = true;
+}
+
 void AudioController::playSound(const std::string& name, float volume, float pitch,
                                 unsigned int startMs) {
     auto it = soundMap.find(name);
@@ -86,6 +99,15 @@ void AudioController::setLoopVolume(const std::string& name, float volume) {
 
     if (volume <= 0.0f) {
         if (!sound.activeChannels.empty()) stopSound(name);
+        return;
+    }
+
+    if (sound.hasLoopPoints) {
+        if (sound.activeChannels.empty()) {
+            playSound(name, volume);
+            if (!sound.activeChannels.empty()) sound.activeChannels[0]->setPriority(0);
+        }
+        for (FMOD::Channel* channel : sound.activeChannels) channel->setVolume(volume);
         return;
     }
 

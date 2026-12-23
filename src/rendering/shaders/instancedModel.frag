@@ -9,6 +9,8 @@ in vec3 FragPos;
 in vec3 Normal;
 in vec3 Tangent;
 in vec3 Bitangent;
+flat in vec3 LeafTint;
+flat in float CrownLight;
 
 uniform sampler2D textureDiffuse;
 uniform sampler2D textureNormal;
@@ -27,13 +29,13 @@ uniform float screenWidth;
 uniform float screenHeight;
 uniform bool useAlphaMap;
 uniform bool isAlphaCutout;
+uniform int leafCards;  // more than 0 for tree leaves
 uniform bool depthOnly;  // records where blended leaves are, without shading them
 
 // Metres of canopy the sun passes freely: shadows come from fewer, larger leaf cards.
 const float LEAF_SHADOW_CLEARANCE = 0.4;
-// Sunlight leaving a leaf's far side: how much, and the yellow-green it picks up on the way through.
-const float LEAF_GLOW = 0.6;
-const vec3 LEAF_GLOW_TINT = vec3(1.1, 1.2, 0.4);
+const float LEAF_ROUGHNESS = 0.6;
+const float LEAF_SPECULAR = 1.0;  // 0 turns the sheen off
 
 void main() {
     vec4 texColor = texture(textureDiffuse, TexCoords);
@@ -70,7 +72,8 @@ void main() {
 
     float roughness = roughnessFactor;
     if (useRoughnessMap) roughness *= texture(textureRoughness, TexCoords).g;
-    Surface surface = makeSurface(norm, texColor.rgb, roughness, 0.0);
+    if (leafCards > 0) roughness = LEAF_ROUGHNESS;
+    Surface surface = makeSurface(norm, texColor.rgb * LeafTint, roughness, 0.0);
     wetSurface(surface, 1.0);
     // Leaf cards face every way but stand for a whole clump, so even upright ones catch some.
     float snowHeld = useAlphaMap || isAlphaCutout ? 0.7 * smoothstep(-0.5, 0.8, norm.y)
@@ -84,23 +87,19 @@ void main() {
 
     vec3 result;
     if (isAlphaCutout) {
-        // A leaf card stands in for many leaves facing different ways, but shares one normal, so a
-        // reflection would light up the whole card at once. imposterModel.frag omits it too.
-        float facing = dot(norm, lightDir);
+        // Only tree leaves are tilted card by card; elsewhere a whole clump would shine at once.
+        surface.specularScale = leafCards > 0 ? LEAF_SPECULAR : 0.0;
         // One tap rather than nine, since leaves overlap many times over.
         float shadow = shadowTap(shadowCoords(FragPos + LEAF_SHADOW_CLEARANCE * lightDir, lightDir,
                                               lightDir, viewDepth),
                                  vec2(0.0));
-        // Strongest when looking toward the sun, with a little on any leaf lit from behind.
-        float towardSun = pow(max(dot(-viewDir, lightDir), 0.0), 4.0);
-        float glow = LEAF_GLOW * (0.7 * towardSun + 0.3 * max(-facing, 0.0));
-        glow *= 1.0 - snowCover * snowHeld;
-        vec3 sun = lightColor * shadow * (max(facing, 0.0) + glow * LEAF_GLOW_TINT) / PI;
-        vec3 sky = texture(irradianceMap, norm).rgb * ambientStrength * ssao;
-        // No sheen for the same reason as the sun above.
-        Surface leaf = surface;
-        leaf.specularScale = 0.0;
-        result = surface.albedo * (sun + sky) + spotLightsTotal(leaf, FragPos, viewDir);
+        // The shadow map's fewer cards let too much sun into the crown.
+        shadow *= mix(0.6, 1.0, CrownLight);
+        vec3 sky = texture(irradianceMap, norm).rgb * ambientStrength * ssao * CrownLight;
+        // Reflects the blurred sky evenly, since overlapping leaves make skyLight() costly.
+        result = sunLight(surface, viewDir, lightDir, lightColor) * shadow +
+                 sky * (surface.albedo + surface.specularScale * surface.F0) +
+                 spotLightsTotal(surface, FragPos, viewDir);
     } else {
         float shadow =
             dot(norm, lightDir) > 0.0 ? sunVisibility(FragPos, N, lightDir, viewDepth) : 1.0;

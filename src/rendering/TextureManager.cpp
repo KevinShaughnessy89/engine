@@ -2,6 +2,7 @@
 #define ENABLE_LOGGING
 
 #include <cassert>
+#include <tracy/Tracy.hpp>
 
 #include "Texture.hpp"
 #include "TextureManager.hpp"
@@ -11,6 +12,7 @@
 #include "rendering/ResourceManager.hpp"
 
 void TextureManager::doInitialization() {
+    ZoneScoped;
     addDirectory(Config::ProjectRootDir + "/" + AssetFilePath::terrainTextures);
     addDirectory(Config::ProjectRootDir + "/" + AssetFilePath::skyboxTextures);
     addDirectory(Config::ProjectRootDir + "/" + AssetFilePath::objectTextures);
@@ -27,6 +29,7 @@ void TextureManager::doInitialization() {
 
 void TextureManager::loadSingleTextureData(const std::string& texturePath, const std::string& name,
                                            std::string& filename) {
+    ZoneScoped;
     auto newTextureData = std::make_unique<TextureData>(texturePath, name, filename);
     saveTextureData(*newTextureData, name, texturePath);
     {
@@ -47,6 +50,7 @@ bool TextureManager::hasValidTextureExtension(const std::filesystem::path& path)
 }
 
 void TextureManager::createTextureFiles() {
+    ZoneScoped;
     for (const auto& directory : directories) {
         for (const auto& entry : std::filesystem::recursive_directory_iterator(directory)) {
             if (entry.is_regular_file() && hasValidTextureExtension(entry)) {
@@ -75,6 +79,7 @@ void TextureManager::createTextureFiles() {
 }
 
 void TextureManager::loadTextureDataFromFiles() {
+    ZoneScoped;
     for (const auto& file : textureFiles) {
         std::string nameNoExt = file.nameNoExt;
         std::string cacheFilename = file.cacheFilename;
@@ -104,6 +109,7 @@ void TextureManager::loadTextureDataFromFiles() {
 }
 
 void TextureManager::loadTextures() {
+    ZoneScoped;
     std::vector<TextureData*> skyboxTextures;
     std::vector<TextureData*> texture2D;
     for (const auto& [name, data] : textureData) {
@@ -126,6 +132,7 @@ void TextureManager::loadTextures() {
 }
 
 void TextureManager::removeTexture(const std::string& name) {
+    ZoneScoped;
     auto it = textures.find(name);
     if (it != textures.end()) {
         textures.erase(it);  // Remove the entry from the map, freeing the Texture object
@@ -137,6 +144,7 @@ void TextureManager::removeTexture(const std::string& name) {
 
 void TextureManager::saveTextureData(TextureData& data, const std::string& name,
                                      const std::string fullPath) {
+    ZoneScoped;
     std::string filename = name + ".cache";
 
     size_t lastSlash = fullPath.rfind("/");
@@ -161,6 +169,7 @@ void TextureManager::saveTextureData(TextureData& data, const std::string& name,
 }
 
 void TextureManager::loadTextureData(const std::string& filename, const std::string name) {
+    ZoneScoped;
     auto data = std::make_unique<TextureData>();
     data->name = name;
     data->filename = filename;

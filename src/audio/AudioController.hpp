@@ -10,6 +10,7 @@ struct Sound {
     FMOD::Sound* soundPtr = nullptr;
     bool is3D = false;
     bool isLooping = false;
+    bool hasLoopPoints = false;
     float loopFrequency = 0.0f;  // 0 -> not periodic
     float timeSinceLastPlay = 0.0f;
     std::vector<FMOD::Channel*> activeChannels;
@@ -23,6 +24,8 @@ void init();
 void update(double deltaTime);
 void loadSound(const std::string& name, const std::string& filename, bool is3D = false,
                bool isLooping = false);
+// Makes a looping sound play its beginning once, then repeat only this part. In samples.
+void setLoopPoints(const std::string& name, unsigned int start, unsigned int end);
 void playSound(const std::string& name, float volume = 1.0f, float pitch = 1.0f,
                unsigned int startMs = 0);
 void stopSound(const std::string& name);

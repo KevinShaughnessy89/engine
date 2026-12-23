@@ -6,15 +6,16 @@
 
 #include <assimp/DefaultLogger.hpp>
 #include <assimp/LogStream.hpp>
+#include <tracy/Tracy.hpp>
 
 #include "character/AnimationModelLoader.hpp"
 #include "character/AnimationRenderer.hpp"
 #include "character/HeadLookCorrector.hpp"
 #include "character/IKFootCorrector.hpp"
 #include "character/PoseUtils.hpp"
+#include "components/rendering/AnimationState.hpp"
 #include "components/rendering/FootIKRig.hpp"
 #include "components/rendering/FootIKState.hpp"
-#include "components/rendering/AnimationState.hpp"
 #include "components/rendering/InstancedRenderable.hpp"
 #include "components/rendering/Renderable.hpp"
 #include "components/rendering/SkeletonComponent.hpp"
@@ -38,6 +39,7 @@ ModelLoader::ModelLoader() {
 ModelLoader::~ModelLoader() = default;
 
 void ModelLoader::loadScene(const std::string& path) {
+    ZoneScoped;
     std::ifstream file(path);
     if (!file.is_open()) {
         std::cerr << "Error: Could not open scene file " << path << std::endl;
@@ -114,6 +116,7 @@ void ModelLoader::loadScene(const std::string& path) {
 
 std::vector<std::pair<std::string, std::string>> ModelLoader::parseUniforms(
     const rapidjson::Value& value) {
+    ZoneScoped;
     std::vector<std::pair<std::string, std::string>> uniforms;
     for (auto it = value.MemberBegin(); it != value.MemberEnd(); ++it) {
         uniforms.emplace_back(it->name.GetString(), it->value.GetString());
@@ -122,6 +125,7 @@ std::vector<std::pair<std::string, std::string>> ModelLoader::parseUniforms(
 }
 
 void ModelLoader::create(const std::string& name, ModelData& data) {
+    ZoneScoped;
     const std::string& path = data.path;
     importer.SetPropertyFloat(AI_CONFIG_GLOBAL_SCALE_FACTOR_KEY,
                               1.0f);  // target: 1 unit = 1 meter
@@ -188,6 +192,7 @@ void ModelLoader::create(const std::string& name, ModelData& data) {
 
 void ModelLoader::createModel(ModelData& data, std::unique_ptr<Model> modelPtr,
                               const aiScene* scene, aiNode* node) {
+    ZoneScoped;
     modelPtr->modelPath = data.path;
     modelPtr->name = data.name;
     modelPtr->directory = modelPtr->modelPath.substr(0, modelPtr->modelPath.find_last_of('/'));
@@ -241,6 +246,7 @@ void ModelLoader::createModel(ModelData& data, std::unique_ptr<Model> modelPtr,
 
 void ModelLoader::createInstancedModel(ModelData& data, std::unique_ptr<InstancedModel> modelPtr,
                                        const aiScene* scene, aiNode* node) {
+    ZoneScoped;
     modelPtr->modelPath = data.path;
     modelPtr->name = data.name;
     modelPtr->directory = data.path.substr(0, data.path.find_last_of('/'));
@@ -265,6 +271,7 @@ template <typename ModelT>
 void ModelLoader::processNode(ModelT* model, aiNode* node, const aiScene* scene,
                               bool applyParentTransforms, const glm::mat4& parentTransform,
                               int parentBoneID) {
+    ZoneScoped;
     // process each mesh located at the current node
     glm::mat4 transform = glm::transpose(glm::make_mat4(&node->mTransformation.a1));
     int boneID = parentBoneID;
@@ -297,11 +304,16 @@ void ModelLoader::processNode(ModelT* model, aiNode* node, const aiScene* scene,
 template <typename ModelT>
 void ModelLoader::processMesh(ModelT* model, aiMesh* mesh, const aiScene* scene,
                               const glm::mat4& transform, int rigidBoneID) {
+    ZoneScoped;
     // Correct matrix for normals/tangents under non-uniform scale:
     glm::mat3 normalMatrix = glm::mat3(glm::transpose(glm::inverse(transform)));
     std::vector<MeshVertex> vertices;
     std::vector<unsigned int> indices;
     std::vector<Texture*> textures;
+    // glTF can tile a texture without that showing in the mesh's own coordinates.
+    aiUVTransform tiling;
+    scene->mMaterials[mesh->mMaterialIndex]->Get(AI_MATKEY_UVTRANSFORM(aiTextureType_DIFFUSE, 0),
+                                                 tiling);
 
     if (mesh->HasBones()) {
         AnimationModelLoader::prepareNewMesh();
@@ -347,7 +359,8 @@ void ModelLoader::processMesh(ModelT* model, aiMesh* mesh, const aiScene* scene,
             glm::vec2 vec;
             vec.x = mesh->mTextureCoords[0][i].x;
             vec.y = mesh->mTextureCoords[0][i].y;
-            vertex.texCoords = vec;
+            vertex.texCoords = vec * glm::vec2(tiling.mScaling.x, tiling.mScaling.y) +
+                               glm::vec2(tiling.mTranslation.x, tiling.mTranslation.y);
             // tangent
             vector.x = mesh->mTangents[i].x;
             vector.y = mesh->mTangents[i].y;
@@ -457,6 +470,7 @@ void ModelLoader::processMesh(ModelT* model, aiMesh* mesh, const aiScene* scene,
 void ModelLoader::createMesh(Model* model, std::vector<MeshVertex>& vertices,
                              std::vector<unsigned int>& indices, std::vector<Texture*>& textures,
                              std::string material, size_t materialIndex) {
+    ZoneScoped;
     if (std::any_of(textures.begin(), textures.end(), [](Texture* t) { return t == nullptr; })) {
         std::cout << "Warning: a texture for material \"" << material << "\" is null." << std::endl;
     }
@@ -474,6 +488,7 @@ void ModelLoader::createMesh(Model* model, std::vector<MeshVertex>& vertices,
 void ModelLoader::createMesh(InstancedModel* model, std::vector<MeshVertex>& vertices,
                              std::vector<unsigned int>& indices, std::vector<Texture*>& textures,
                              std::string material, size_t materialIndex) {
+    ZoneScoped;
     if (std::any_of(textures.begin(), textures.end(), [](Texture* t) { return t == nullptr; })) {
         std::cout << "Warning: a texture for material \"" << material << "\" is null." << std::endl;
         return;
@@ -490,6 +505,7 @@ void ModelLoader::createMesh(InstancedModel* model, std::vector<MeshVertex>& ver
 }
 
 void ModelLoader::processAnimations(const ModelData& data) {
+    ZoneScoped;
     auto& registryEntry = AnimationRenderer::registry[data.name];
 
     for (const auto& [animName, animPath, clipName] : data.animations) {
@@ -540,6 +556,7 @@ void ModelLoader::processAnimations(const ModelData& data) {
 }
 
 Material ModelLoader::extractMaterial(aiMaterial* material) {
+    ZoneScoped;
     Material mat;
 
     int shadingModel = 0;
@@ -597,6 +614,7 @@ size_t ModelLoader::getOrCreateMaterialIndex(ModelT* model, aiMaterial* material
 std::vector<Texture*> ModelLoader::loadMaterialTextures(aiMaterial* mat, const aiScene* scene,
                                                         aiTextureType type,
                                                         const std::string& modelName) {
+    ZoneScoped;
     std::vector<Texture*> textures;
     for (unsigned int i = 0; i < mat->GetTextureCount(type); i++) {
         aiString str;
@@ -619,6 +637,7 @@ std::vector<Texture*> ModelLoader::loadMaterialTextures(aiMaterial* mat, const a
 
 Texture* ModelLoader::createTextureFromEmbedded(const aiTexture* tex, unsigned int index,
                                                 const std::string& namePrefix) {
+    ZoneScoped;
     // Prefixed with the owning model's name so embedded textures from different models (which
     // Assimp indexes independently, starting at 0 for each scene) don't collide as TextureManager
     // keys -- a collision would silently replace and free an earlier model's still-in-use texture.
@@ -732,6 +751,7 @@ entt::entity ModelLoader::getEntity(const std::string& name, int index) {
 }
 
 void ModelLoader::PrintMetadataEntry(const aiMetadata* meta, unsigned i) {
+    ZoneScoped;
     const std::string key = meta->mKeys[i].C_Str();
     const aiMetadataEntry& entry = meta->mValues[i];
 
@@ -767,6 +787,7 @@ void ModelLoader::PrintMetadataEntry(const aiMetadata* meta, unsigned i) {
 }
 
 void ModelLoader::PrintSceneMetadata(const aiScene* scene) {
+    ZoneScoped;
     std::cout << "=== Scene Metadata ===\n";
     if (!scene->mMetaData || scene->mMetaData->mNumProperties == 0) {
         std::cout << "  (none)\n";
@@ -778,6 +799,7 @@ void ModelLoader::PrintSceneMetadata(const aiScene* scene) {
 }
 
 void ModelLoader::PrintMaterialSummary(const aiScene* scene) {
+    ZoneScoped;
     std::cout << "=== Embedded Textures (" << scene->mNumTextures << ") ===\n";
     for (unsigned int i = 0; i < scene->mNumTextures; i++) {
         const aiTexture* tex = scene->mTextures[i];
@@ -838,6 +860,7 @@ void ModelLoader::PrintMaterialSummary(const aiScene* scene) {
 }
 
 void ModelLoader::PrintMeshSummary(const aiScene* scene, bool detailed) {
+    ZoneScoped;
     std::cout << "=== Meshes (" << scene->mNumMeshes << ") ===\n";
     for (unsigned i = 0; i < scene->mNumMeshes; ++i) {
         const aiMesh* mesh = scene->mMeshes[i];
@@ -872,6 +895,7 @@ void ModelLoader::PrintMeshSummary(const aiScene* scene, bool detailed) {
 }
 
 void ModelLoader::PrintTextureTypes(const aiMaterial* material) {
+    ZoneScoped;
     std::string materialName = material->GetName().C_Str();
     for (int t = 0; t <= AI_TEXTURE_TYPE_MAX; t++) {
         unsigned int count = material->GetTextureCount(static_cast<aiTextureType>(t));
@@ -883,6 +907,7 @@ void ModelLoader::PrintTextureTypes(const aiMaterial* material) {
 }
 
 void ModelLoader::PrintNode(const aiScene* scene, const aiNode* node, int depth, bool detailed) {
+    ZoneScoped;
     std::string indent(depth * 2, ' ');
     std::cout << indent << node->mName.C_Str() << " (meshes: " << node->mNumMeshes;
 
@@ -922,6 +947,7 @@ void ModelLoader::PrintNode(const aiScene* scene, const aiNode* node, int depth,
 }
 
 void ModelLoader::PrintScene(const aiScene* scene, bool detailed) {
+    ZoneScoped;
     std::cout << "\n########## Assimp Scene Dump ##########\n";
     PrintSceneMetadata(scene);
     if (detailed) PrintMaterialSummary(scene);

@@ -1,9 +1,10 @@
 #include "MainMenu.hpp"
 
+#include <glm/gtc/noise.hpp>
+#include <tracy/Tracy.hpp>
+
 #include "core/PrecompiledHeader.hpp"
 #include "imgui_internal.h"
-
-#include <glm/gtc/noise.hpp>
 
 namespace {
 // Wordmark dimensions, in units of the letter height.
@@ -20,6 +21,7 @@ ImU32 toColor(const glm::vec3& rgb, float alpha) {
 // position is the vertical middle of the text, at its left edge or its centre.
 void drawSpacedText(ImDrawList* drawList, ImFont* font, const char* text, ImVec2 position,
                     float size, float tracking, ImU32 color, bool centered = false) {
+    ZoneScoped;
     const auto advance = [&](const char* c) {
         return font->CalcTextSizeA(size, FLT_MAX, 0.0f, c, c + 1).x + tracking;
     };
@@ -37,6 +39,7 @@ void drawSpacedText(ImDrawList* drawList, ImFont* font, const char* text, ImVec2
 
 // "ENGINE", drawn as shapes rather than text so it stays sharp at any size.
 void drawWordmark(ImDrawList* drawList, ImVec2 origin, float height) {
+    ZoneScoped;
     // Corners run clockwise from the top left, which ImGui needs for anti-aliased fills.
     struct Stroke {
         ImVec2 corners[4];
@@ -117,6 +120,7 @@ void drawWordmark(ImDrawList* drawList, ImVec2 origin, float height) {
 // Night sky down to the given height, with the ringed planet and its moon.
 void drawSpaceBackdrop(ImDrawList* drawList, ImVec2 display, float bottom, glm::vec2 planet,
                        float planetRadius, float time) {
+    ZoneScoped;
     const glm::vec3 cyan(70.0f, 215.0f, 255.0f);
     const glm::vec3 ice(190.0f, 228.0f, 255.0f);
     const ImU32 skyTop = IM_COL32(3, 5, 11, 255);
@@ -187,6 +191,7 @@ void drawSpaceBackdrop(ImDrawList* drawList, ImVec2 display, float bottom, glm::
 // The glowing progress line shared by the splash and loading screens, fading out at both ends.
 void drawHairline(ImDrawList* drawList, ImVec2 center, float halfWidth, float halfThickness,
                   int alpha) {
+    ZoneScoped;
     const ImU32 bright = IM_COL32(70, 215, 255, alpha);
     const ImU32 clear = IM_COL32(70, 215, 255, 0);
     const float top = center.y - halfThickness;
@@ -199,6 +204,7 @@ void drawHairline(ImDrawList* drawList, ImVec2 center, float halfWidth, float ha
 }  // namespace
 
 GameState MainMenu::renderMainMenu() {
+    ZoneScoped;
     ImGuiIO& io = ImGui::GetIO();
     io.MouseDrawCursor = true;
     const ImVec2 display = io.DisplaySize;
@@ -415,6 +421,7 @@ void MainMenu::runEntrySplash() {
 }
 
 void MainMenu::renderEntrySplash(float progress) {
+    ZoneScoped;
     ImGui_ImplOpenGL3_NewFrame();
     ImGui_ImplGlfw_NewFrame();
     ImGui::NewFrame();
@@ -453,6 +460,7 @@ void MainMenu::renderEntrySplash(float progress) {
 }
 
 GameState MainMenu::renderLoadingScreen(float loadingProgress) {
+    ZoneScoped;
     ImGuiIO& io = ImGui::GetIO();
     io.MouseDrawCursor = false;
     const ImVec2 display = io.DisplaySize;
@@ -561,6 +569,7 @@ GameState MainMenu::renderLoadingScreen(float loadingProgress) {
 }
 
 void MainMenu::init(GLFWwindow* window) {
+    ZoneScoped;
     ImGui::CreateContext();
 
     ImGui_ImplGlfw_InitForOpenGL(window, true);
@@ -583,6 +592,7 @@ void MainMenu::init(GLFWwindow* window) {
 }
 
 void MainMenu::close() {
+    ZoneScoped;
     std::cout << "CLOSE CALLED" << std::endl;
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplGlfw_Shutdown();

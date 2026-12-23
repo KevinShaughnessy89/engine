@@ -202,6 +202,7 @@ void main() {
     // Prints in thin snow show the ground through.
     float trodden = min(trail.x / max(snowDepth * snowLying, 0.001), 1.0);
     float snow = snowLying * mix(1.0, smoothstep(0.0, 0.015, PACKED_SHARE * snowDepth), trodden);
+    snow *= 1.0 - snowMelted(trail);
 
     vec3 mapNormal;
     float roughness;
@@ -254,7 +255,7 @@ void main() {
         hollowShade = mix(1.0, mix(0.6, 1.0, smoothstep(-0.16, 0.07, height / DETAIL_HEIGHT)), bumpAmount);
     }
 
-    hollowShade *= 1.0 - 0.45 * min(trail.x / 0.4, 1.0);  // little sky reaches into a trough
+    hollowShade *= 1.0 - 0.45 * min(min(trail.x, snowDepth * snowLying) / 0.4, 1.0);  // little sky reaches into a trough
 
     // Water gathers in the hollows of level ground, and spreads as the ground soaks.
     float puddle = 0.0;

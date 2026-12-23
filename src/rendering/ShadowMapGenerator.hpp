@@ -5,7 +5,6 @@
 #include "entt-main/src/entt/entt.hpp"
 
 namespace ShadowMapGenerator {
-inline std::vector<glm::mat4> lightSpaceMatrices;
 
 void init();
 void renderShadowPass();

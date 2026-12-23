@@ -179,6 +179,7 @@ void Mesh::setCube() {
 }
 
 void Mesh::setupMesh() {
+    ZoneScoped;
     if (meshSetup) {
         std::cout << "Mesh already set up, skipping setup." << std::endl;
         return;
@@ -395,6 +396,7 @@ std::vector<glm::vec3> Mesh::getBitangents() {
 }
 
 void Mesh::cleanUp() {
+    ZoneScoped;
     if (VAO != 0) {
         glDeleteVertexArrays(1, &VAO);
         VAO = 0;

@@ -2,6 +2,7 @@
 
 // Builds each streak from its number: a ribbon along the drop's path, as a shutter would blur it.
 #include "fallingBox.glsl"
+#include "lodge.glsl"
 #include "rainLight.glsl"
 
 uniform mat4 view;
@@ -29,7 +30,7 @@ void main() {
     float fade = fallingFade(center, isFar);
     float viewDistance = max(length(center), 1e-3);
     vec3 viewCenter = mat3(view) * center;
-    if (fade <= 0.0 || viewCenter.z > 0.0) return;
+    if (fade <= 0.0 || viewCenter.z > 0.0 || underLodge((viewPos + center).xz)) return;
 
     vec3 viewRay = center / viewDistance;
     vec3 along = normalize(velocity);

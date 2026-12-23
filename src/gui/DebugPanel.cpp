@@ -30,6 +30,7 @@
 #include "rendering/RenderLayer.hpp"
 #include "rendering/ShadowState.hpp"
 #include "rendering/sky/SunHelper.hpp"
+#include "vehicle/VehicleManager.hpp"
 #include "weapon/Weapon.hpp"
 
 namespace {
@@ -96,6 +97,7 @@ void debugGLStateEnumRow(const char* label, GLenum tracked, GLenum actual) {
 }
 
 const char* framebufferStatusToString(GLenum status) {
+    ZoneScoped;
     switch (status) {
         case GL_FRAMEBUFFER_COMPLETE:
             return "COMPLETE";
@@ -174,6 +176,7 @@ void debugFramebufferRow(const char* label, GLuint fbo, GLenum readBuffer, int w
 }  // namespace
 
 void DebugPanel::renderDebugPanel() {
+    ZoneScoped;
     ImGuiWindowFlags flags = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
                              ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar;
 
@@ -219,6 +222,15 @@ void DebugPanel::renderDebugPanel() {
             }
             ImGui::Text("3D scene drawn at %d x %d", DisplayState::sceneWidth(),
                         DisplayState::sceneHeight());
+            ImGui::SliderInt("SSAO Samples", &DebugState::ssaoSamples, 1, 16, "%d",
+                             ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("SSAO Distance", &DebugState::ssaoMaxDistance, 10.0f, 300.0f,
+                               "%.0f m", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::Checkbox("Occlusion Culling", &DebugState::occlusionCulling);
+            ImGui::SameLine();
+            ImGui::Text("%d instances hidden", DebugState::hiddenInstances);
+            ImGui::Text("SSAO drew %d of %d in view", DebugState::ssaoDrawn,
+                        DebugState::ssaoCandidates);
 
             ImGui::PushID("All");
             if (ImGui::CollapsingHeader("All")) {
@@ -704,7 +716,25 @@ void DebugPanel::renderDebugPanel() {
                                ImGuiSliderFlags_AlwaysClamp);
             ImGui::SliderFloat("Hunger Fill Time (s)", &Vitals::hungerFillTime, 10.0f, 3600.0f,
                                "%.0f", ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat("Starvation Damage (per s)", &Vitals::starvationDamage, 0.0f, 20.0f);
+            ImGui::SliderFloat("Starvation Damage (per min)", &Vitals::starvationDamage, 0.0f,
+                               60.0f);
+            ImGui::SeparatorText("Cold");
+            ImGui::Checkbox("Cold Enabled", &Vitals::coldEnabled);
+            ImGui::SliderFloat("Core Temperature (C)", &vitals.coreTemperature,
+                               Vitals::lowestTemperature, Vitals::healthyTemperature, "%.2f",
+                               ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("Soaked", &vitals.soaked, 0.0f, 1.0f);
+            ImGui::SliderFloat("Mean Air Temperature (C)", &Vitals::meanAirTemperature, -30.0f,
+                               20.0f);
+            ImGui::SliderFloat("Daily Swing (C)", &Vitals::dailySwing, 0.0f, 20.0f);
+            ImGui::SliderFloat("Snowfall Chill (C)", &Vitals::snowfallChill, 0.0f, 30.0f);
+            ImGui::SliderFloat("Lodge Temperature (C)", &Vitals::lodgeTemperature, -10.0f, 40.0f);
+            ImGui::SliderFloat("Base Insulation (clo)", &Vitals::baseInsulation, 0.0f, 4.0f);
+            ImGui::SliderFloat("Shiver Power (W)", &Vitals::shiverPower, 0.0f, 400.0f);
+            ImGui::SliderFloat("Max Movement Heat (W)", &Vitals::maxMovementHeat, 0.0f, 2000.0f);
+            ImGui::SliderFloat("Torch Power (W)", &Vitals::torchPower, 0.0f, 300.0f);
+            ImGui::SliderFloat("Thermal Time Scale", &Vitals::thermalTimeScale, 1.0f, 60.0f);
+            ImGui::SliderFloat("Freezing Damage (per s)", &Vitals::freezingDamage, 0.0f, 20.0f);
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Campfire")) {
@@ -712,6 +742,10 @@ void DebugPanel::renderDebugPanel() {
             ImGui::SliderFloat("Light Intensity", &Campfire::lightIntensity, 0.0f, 100.0f);
             ImGui::SliderFloat("Light Range (m)", &Campfire::lightRange, 1.0f, 100.0f);
             ImGui::SliderFloat("Flicker", &Campfire::flicker, 0.0f, 1.0f);
+            ImGui::SliderFloat("Drying Radius (m)", &Campfire::dryingRadius, 2.0f, 20.0f);
+            ImGui::SliderFloat("Radiant Power (W)", &Campfire::radiantPower, 0.0f, 200000.0f,
+                               "%.0f");
+            ImGui::SliderFloat("Widest Melt (m)", &Campfire::widestMelt, 0.8f, 3.0f);
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Weapon")) {
@@ -723,6 +757,10 @@ void DebugPanel::renderDebugPanel() {
             ImGui::SliderFloat("Recoil Distance (m)", &Weapon::recoilDistance, 0.0f, 0.2f);
             ImGui::SliderFloat("Recoil Pitch (degrees)", &Weapon::recoilPitchDegrees, 0.0f, 30.0f);
             ImGui::SliderFloat("Recoil Speed", &Weapon::recoilSpeed, 5.0f, 60.0f);
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Vehicle")) {
+            Vehicles.renderDebugTab();
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Stats")) {
@@ -862,6 +900,7 @@ void DebugPanel::renderDebugPanel() {
                 Display.getRenderer().setCascadeCount(pendingCascadeCount);
                 pendingCascadeCount = ShadowState::shadowCascadeCount;
             }
+            ImGui::Checkbox("Cache Near Shadows", &ShadowState::cacheNearShadows);
             ImGui::SliderFloat("Tree Shadow LOD Distance", &TerrainConfig::treeShadowLODDistance,
                                0.0f, 256.0f);
             ImGui::SliderFloat("Split Lambda", &ShadowState::cascadeSplitLambda, 0.0f, 1.0f);
@@ -889,6 +928,7 @@ void DebugPanel::renderDebugPanel() {
 }
 
 void DebugPanel::renderOverlay() {
+    ZoneScoped;
     if (!DebugState::showFpsOverlay) return;
 
     char buf[32];

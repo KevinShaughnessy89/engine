@@ -1,5 +1,7 @@
 #include "rendering/LightManager.hpp"
 
+#include <tracy/Tracy.hpp>
+
 #include "character/AnimationRenderer.hpp"
 #include "components/rendering/BoneAttachment.hpp"
 #include "components/rendering/PointLightSource.hpp"
@@ -29,6 +31,7 @@ static_assert(sizeof(GpuSpotLightBlock) == 16 + 64 * LightManager::maxSpotLights
 }  // namespace
 
 void LightManager::init() {
+    ZoneScoped;
     GpuSpotLightBlock empty;
     glGenBuffers(1, &spotLightUBO);
     glBindBuffer(GL_UNIFORM_BUFFER, spotLightUBO);
@@ -38,6 +41,7 @@ void LightManager::init() {
 }
 
 void LightManager::update() {
+    ZoneScoped;
     // Runs after the animation update, so a light on a bone matches the pose that gets drawn.
     auto attached = Registry.view<SpotLightSource, BoneAttachment>();
     for (auto [entity, light, attachment] : attached.each()) {

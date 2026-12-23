@@ -44,8 +44,10 @@ void main() {
     if (snow > 0.0) {
         // Raised snow buries blades by itself, but far off the mesh is flat, so shorten them.
         height -= snow * snowDepth * smoothstep(DETAIL_FADE_START, DETAIL_FADE_END, viewDistance);
-        float trodden = min(snowTrailAt(root.xz).x / max(snowDepth * snow, 0.001), 1.0);
+        vec2 trail = snowTrailAt(root.xz);
+        float trodden = min(trail.x / max(snowDepth * snow, 0.001), 1.0);
         height = max(height * mix(1.0, 0.15, trodden), 0.02);
+        snow *= 1.0 - snowMelted(trail);
     }
 
     // A quadratic Bezier curve from root to tip; the control point keeps the base upright.

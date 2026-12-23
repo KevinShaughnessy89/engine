@@ -9,6 +9,13 @@ struct ItemStack {
     int count = 0;
 };
 
+// From recipes.json. Every ingredient is used up.
+struct Recipe {
+    const Item* result = nullptr;
+    int count = 1;
+    std::vector<ItemStack> ingredients;
+};
+
 // What an entity carries, as a component.
 struct Inventory {
     static constexpr int columns = 6;
@@ -28,6 +35,34 @@ struct Inventory {
             if (slot.count > 0 && slot.item->cooksInto) return &slot;
         }
         return nullptr;
+    }
+
+    // The stack whose item burns longest, or null.
+    ItemStack* findFuel() {
+        ItemStack* best = nullptr;
+        for (ItemStack& slot : slots) {
+            if (slot.count == 0 || slot.item->burnTime <= 0.0f) continue;
+            if (!best || slot.item->burnTime > best->item->burnTime) best = &slot;
+        }
+        return best;
+    }
+
+    int countOf(const Item& item) const {
+        int count = 0;
+        for (const ItemStack& slot : slots) {
+            if (slot.count > 0 && slot.item == &item) count += slot.count;
+        }
+        return count;
+    }
+
+    void remove(const Item& item, int count) {
+        for (ItemStack& slot : slots) {
+            if (slot.count == 0 || slot.item != &item) continue;
+            const int taken = std::min(count, slot.count);
+            count -= taken;
+            slot.count -= taken;
+            if (slot.count == 0) slot.item = nullptr;
+        }
     }
 
     // Tops up stacks of the same item before starting new ones; returns how many didn't fit.

@@ -13,6 +13,7 @@
 #include "environment/CollisionShapeGrid.hpp"
 #include "environment/EnvironmentState.hpp"
 #include "environment/GridHelper.hpp"
+#include "environment/Lodge.hpp"
 #include "environment/TerrainConfig.hpp"
 #include "rendering/AssetFilePath.hpp"
 #include "rendering/CameraController.hpp"
@@ -221,6 +222,7 @@ void TerrainAssetFactory::generateTreePlacements(
     };
 
     auto plant = [&](const TreeSpecies& species, float x, float z, float flattest) {
+        if (Lodge::covers(x, z, species.imposterModel ? 5.0f : 1.5f)) return false;
         // Runs in post-processing with every chunk loaded, so the baked map is present.
         float height;
         if (!Chunks.sampleBakedHeight(x, z, height)) return false;
@@ -253,7 +255,15 @@ void TerrainAssetFactory::generateTreePlacements(
                                      std::sin(yaw) * offset.x + std::cos(yaw) * offset.z);
         };
 
-        InstancedMeshVertex placement{glm::vec3(x, height, z), glm::vec3(scale), glm::vec3(1.0f),
+        glm::vec3 tint(1.0f);
+        if (species.imposterModel) {
+            // From the position, since drawing from rng would rearrange the forest.
+            const float random = glm::fract(std::sin(x * 12.9898f + z * 78.233f) * 43758.5453f);
+            const float warmth = 2.0f * random - 1.0f;
+            tint = glm::mix(0.85f, 1.15f, glm::fract(random * 97.0f)) *
+                   glm::vec3(1.0f + 0.12f * warmth, 1.0f, 1.0f - 0.15f * warmth);
+        }
+        InstancedMeshVertex placement{glm::vec3(x, height, z), glm::vec3(scale), tint,
                                       glm::vec2(0.0f), yaw};
         placement.position.y -= (species.model->getMinCoordinates().y + species.sink) * scale;
         species.model->allInstances.push_back(placement);
@@ -465,6 +475,8 @@ void TerrainAssetFactory::createTreeImposter(TreeSpecies& species) {
 
         std::vector<MeshVertex> vertices;
         std::vector<unsigned int> indices;
+        glm::vec3 crownMin(std::numeric_limits<float>::max());
+        glm::vec3 crownMax(std::numeric_limits<float>::lowest());
         vertices.reserve(4 * order.size());
         indices.reserve(6 * order.size());
         bool separateCards = !order.empty();
@@ -483,6 +495,8 @@ void TerrainAssetFactory::createTreeImposter(TreeSpecies& species) {
             for (unsigned int corner : corners) {
                 center += 0.25f * glm::vec3(leaves.vertices[corner].position);
             }
+            crownMin = glm::min(crownMin, center);
+            crownMax = glm::max(crownMax, center);
             for (unsigned int corner : corners) {
                 vertices.push_back(leaves.vertices[corner]);
                 vertices.back().tangent = center;
@@ -501,6 +515,8 @@ void TerrainAssetFactory::createTreeImposter(TreeSpecies& species) {
                 mesh.vertices = vertices;
                 mesh.indices = indices;
                 mesh.leafCards = static_cast<int>(order.size());
+                mesh.crownCenter = 0.5f * (crownMin + crownMax);
+                mesh.crownRadii = glm::max(0.5f * (crownMax - crownMin), glm::vec3(0.1f));
                 glDeleteBuffers(1, &mesh.instancedVBO);
                 mesh.meshSetup = false;
                 mesh.setupMesh();

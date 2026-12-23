@@ -49,6 +49,7 @@ int bladeCapacity = 0;
 
 // Core profile refuses to draw without a vertex array bound, even when the shader reads none.
 GLuint emptyVertexArray() {
+    ZoneScoped;
     static GLuint vertexArray = [] {
         GLuint id;
         glGenVertexArrays(1, &id);
@@ -61,9 +62,10 @@ GLuint emptyVertexArray() {
 void collectTiles(std::vector<GrassTile>& tiles, int& candidates, Renderer& renderer,
                   const glm::vec3& camera, float tileSize, float minDistance, float maxDistance,
                   bool isFarField) {
+    ZoneScoped;
     using namespace GrassRenderer;
     int bladesPerTile = static_cast<int>(bladesPerSquareMeter * tileSize * tileSize);
-    std::array<glm::vec4, 6> frustumPlanes = renderer.getFrustrumPlanes();
+    std::array<glm::vec4, 6> frustumPlanes = Renderer::outdoors.planes;
 
     // Tall enough for the steepest ground that still grows grass, plus the blades.
     glm::vec3 halfExtent(0.5f * tileSize + 1.0f, 0.6f * tileSize + 1.0f, 0.5f * tileSize + 1.0f);
@@ -98,6 +100,7 @@ void collectTiles(std::vector<GrassTile>& tiles, int& candidates, Renderer& rend
 }
 
 void ensureBuffers(int candidates) {
+    ZoneScoped;
     if (!bladeBuffer) {
         glGenBuffers(1, &bladeBuffer);
         glGenBuffers(1, &tileBuffer);
@@ -158,7 +161,7 @@ void render(ShaderProgram* shader, Renderer& renderer, entt::entity terrain) {
         chunkModel.normalMapBufferTexture->bindTexture(blades, 2);
         chunkModel.heightBufferTexture->bindTexture(blades, 3);
 
-        std::array<glm::vec4, 6> frustumPlanes = renderer.getFrustrumPlanes();
+        std::array<glm::vec4, 6> frustumPlanes = Renderer::outdoors.planes;
         glUniform4fv(blades->getUniformLocation("frustumPlanes"), 6, &frustumPlanes[0][0]);
         blades->setInt("tileCount", static_cast<int>(tiles.size()));
         blades->setInt("candidateCount", candidates);
@@ -177,6 +180,7 @@ void render(ShaderProgram* shader, Renderer& renderer, entt::entity terrain) {
         glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_COMMAND_BARRIER_BIT);
     }
 
+    TracyGpuZone("grass draw");
     shader->use();
     shader->setInt("bladeCapacity", bladeCapacity);
     glBindVertexArray(emptyVertexArray());

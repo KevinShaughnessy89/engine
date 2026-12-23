@@ -1,0 +1,142 @@
+VEHICLE PHYSICS NOTES (ATV)
+Written 2026-12-22
+
+Where things are
+  src/vehicle/VehicleManager.cpp   applyForces() is all of the driving physics
+  src/vehicle/Vehicle.hpp          VehicleSpec (tuning values), Wheel, Vehicle
+  src/vehicle/TireCurve.hpp        the slip curve
+  assets/vehicles.json             the values that are actually used; read at startup, no build needed
+  Debug panel, "Vehicle" tab       live sliders and per-wheel slip; slider changes are not saved
+
+The numbers below come from a Python prototype of the same tire and chassis code on flat ground,
+not from measurements in the game. "Drift" is the angle between where the body points and where it
+is going. "Grip" 1.0 means a tire can push sideways or forwards with as much force as presses it down.
+
+
+1. HOW IT WORKS
+
+Axes: x right, y up, -z forward, in both the model and the physics. The origin is the center of mass.
+
+Each physics tick (120 Hz), for each wheel:
+  1. The suspension spring, damper and anti-roll bar give the load on the tire.
+  2. The velocity of the ground contact is split into "along" (the way the wheel rolls) and "across".
+  3. Slip ratio (wheel spin against road speed) and slip tangent (sideways against forward speed)
+     follow that velocity with a short lag, the relaxation length.
+  4. Both slips are divided by their own peak and combined, then the Pacejka Magic Formula turns
+     that into force:  sin(C * atan(B*x - E*(B*x - atan(B*x))))
+  5. The force acts on the chassis, and turns the wheel the other way.
+Steps 3 to 5 run 4 times per tick, because wheels are too light for one step.
+
+The key idea: driving, braking and cornering all share one budget of grip. A wheel that spins or
+locks has almost nothing left to corner with.
+
+
+2. WHAT WENT WRONG, AND WHAT FIXED IT
+
+A. "The model turns but it keeps going straight", like a boat
+   Cause: W is all or nothing. Full throttle spun the rear tires, which then had no sideways grip.
+          From 18 km/h the body turned 175 degrees in 2 s and the direction of travel only 43.
+   Fix:   While steering, drive torque is capped at 0.5 of the rear tires' grip (turningShare).
+          Base grip went up by a third: grass 0.75 to 1.0, stony 1.13, snow 0.43, water 0.67.
+   More grip alone did NOT fix it. The torque cap did.
+
+B. "Moves laterally against the tires", crab-walking at speed
+   Cause: The sideways tire curve was too soft. It peaked at about 16 degrees of slip, so the body
+          had to point about that far off its path to corner hard.
+   Fix:   Lateral stiffness 7 to 25, which puts the peak at about 5 degrees.
+          Relaxation 0.3 to 0.1 m, so the force also builds sooner.
+
+C. Unresponsive at speed
+   Cause: The turn rate is limited by grip: most turn rate = grip * 9.81 / speed (radians/s).
+          No steering change gets around that.
+   Fix:   cornerGrip multiplies sideways grip only, so braking and climbing stay the same.
+          It went from 1 to 1.8, then 2.5. Not realistic, but it is what makes it responsive.
+
+D. Turning stalls for a second or two while the key is held ("buffering")
+   Cause: The body swung round faster than the tires could sustain, the front tires went far past
+          their peak and washed out, and the turn died until they recovered.
+          At 110 km/h the turn rate went 55, 15, 42 degrees/s. On snow it fell to about 2.
+   Fix:   Stability control: a limited yaw torque towards 0.95 of the turn rate from C.
+          Steering back automatically helped a little, but did not remove the dip.
+          It is off while the handbrake is held, so slides on purpose still work.
+
+E. Sideways "pop" when a hard turn ends
+   Cause 1, physics: letting go of the key straightened the bars at once, and stability control
+          stopped the rotation dead. 130 degrees/s and 2.3 g went to nothing in about 0.13 s.
+   Fix 1: The steering input eases: turnInRate 8 (0.12 s to full), straightenRate 2 (0.5 s back).
+          The bars, the torque and brake caps and stability control all follow the eased value.
+   Cause 2, camera: in first person, the rider's lean moved the eye 0.24 m sideways, and it slid
+          back over about 0.4 s after the turn. A translation with no rotation behind it.
+   Status: both fixes were still to be tried in the game when this was written.
+   Fix 2: The eye stays fixed to the ATV. The lean is still there as a torque against body roll.
+
+F. Smaller ones found along the way
+   - Braking in a turn slid, for the same reason as A. Brake torque is capped at 0.3 of grip while
+     steering (turningBrakeShare). The handbrake is not capped.
+   - It coasted too far: 62 m from 36 km/h. engineBraking went from 70 to 150. At 250, lifting off
+     in a turn made the back step out by 26 degrees, before stability control was added.
+   - Tight turns from a standstill bogged down, because a rigid rear axle makes the inner and outer
+     tires fight. The rear wheels now share the average of their road speeds, like a differential.
+   - More cornering grip makes it want to roll. rollCenterHeight went from 0.1 to 0.4 m, so less of
+     the cornering force turns into roll.
+
+
+3. RULED OUT
+
+   - A 90 degree mismatch between the model and the physics. The mesh, wheel mounts, collision box
+     and tire directions were all checked, and all use -z forward. Do not rotate the model.
+   - Gravity, and the integrator: both match the prototype.
+   - Bumps in the terrain: heightmap points are 16 m apart, so the ground is smooth.
+
+
+4. CURRENT VALUES (assets/vehicles.json)
+
+   longitudinal   stiffness 9, shape 1.6, curvature 0.2, relaxation 0.15
+   lateral        stiffness 25, shape 1.42, curvature 0.1, relaxation 0.1
+   cornerGrip 2.5, stability 2000, steerRate 3.5, turnInRate 8, straightenRate 2
+   engineBraking 150, frontBrake 300, rearBrake 420, handbrake 700, maxSteerDegrees 35
+
+   In VehicleManager.cpp instead: surface grip, turningShare 0.5, turningBrakeShare 0.3,
+   rollCenterHeight 0.4.
+
+
+5. IF IT FEELS WRONG
+
+   Body points away from its path      raise lateral stiffness, or lower turningShare
+   Turns too wide at speed             raise cornerGrip
+   Turn stalls or pulses while held    raise stability
+   Turn ends too suddenly              lower straightenRate
+   Turn hangs on after letting go      raise straightenRate
+   Slow to start turning               raise turnInRate
+   Back steps out off the throttle     lower engineBraking
+   Slow away from a stop on full lock  raise turningShare (more sliding), or lower cornerGrip
+
+   In the Vehicle tab, "Grip Used" above 100% means that tire is sliding. At rest each wheel should
+   carry about 1000 N.
+
+
+   The curve sliders are subtle by design. The curve always peaks at 1, so Stiffness, Shape and
+   Curvature set how much slip it takes to reach full grip, not how much grip there is. Steering also
+   adjusts to wherever the peak is. Prototype, 80 km/h, full steer, most drift in 2 s:
+     lateral stiffness   5: 10 degrees   12: 5   25: 2   40: 1
+     lateral shape       1.1: 5 degrees  1.42: 2   1.9: under 1
+     lateral relaxation  0.1 to 1.0 m: no visible change
+     longitudinal stiffness  3 to 25: no visible change in a turn
+   Corner Grip is the slider for how hard it turns.
+
+
+6. KNOWN LIMITS
+
+   - From a standstill on full lock it only reaches about 8 km/h in 3 s.
+   - Braking hard on full lock can still reach about 15 degrees of drift.
+   - The rider's legs clip into the body: the character is snapped on in its standing pose.
+   - No engine sound, speedometer, tracks in snow, or collision with moose.
+
+
+7. LESSONS
+
+   - Sample often. The stall in D did not show up when only 4 moments of a turn were checked.
+   - Test letting go of the keys as well as holding them. That is where E was.
+   - Check that the build is newer than the source before judging a change.
+   - Digital keys need help that a real rider gives without thinking: easing off the throttle, the
+     brakes and the bars. Most of the fixes above are that.

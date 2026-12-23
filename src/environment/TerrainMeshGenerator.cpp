@@ -7,6 +7,7 @@
 #include "environment/EnvironmentState.hpp"
 #include "environment/GridHelper.hpp"
 #include "environment/HeightMapGenerator.hpp"
+#include "environment/Lodge.hpp"
 #include "environment/TerrainConfig.hpp"
 #include "rendering/ChunkModel.hpp"
 #include "rendering/ComputeShader.hpp"
@@ -141,6 +142,21 @@ void generateHeightMap(TerrainMeshData& data, int minX, int minZ, int maxX, int 
 
     HeightMapGenerator::thermalErode(padded, paddedSize, thermalErosionIterations);
     HeightMapGenerator::laplacianSmooth(padded, paddedSize, smoothingIterations, smoothingLambda);
+
+    // Level the lodge's site. Done after the filters, and on the padding too, so chunks still meet.
+    const float siteHeight = HeightMapGenerator::getHeightAt(Lodge::center.x, Lodge::center.y);
+    const float sampleSpacing = static_cast<float>(maxX - minX) / TerrainConfig::triangleCount;
+    for (int z = 0; z < paddedSize; z++) {
+        for (int x = 0; x < paddedSize; x++) {
+            const glm::vec2 spot(minX + (x - 1 - filterHalo) * sampleSpacing,
+                                 minZ + (z - 1 - filterHalo) * sampleSpacing);
+            const float away =
+                glm::distance(spot, glm::clamp(spot, Lodge::levelMin, Lodge::levelMax));
+            if (away >= Lodge::levelFade) continue;
+            float& height = padded[z * paddedSize + x];
+            height = glm::mix(siteHeight, height, glm::smoothstep(0.0f, Lodge::levelFade, away));
+        }
+    }
 
     // Crop the interior back out; cells within the halo of the padded edge are contaminated by
     // the frozen boundary and discarded.

@@ -150,6 +150,8 @@ void main() {
     vec2 jitter = (vec2(random(seed), random(seed)) - 0.5) * spacing;
     vec2 rootXZ = (vec2(tile.tile) + inTile) * tile.tileSize + jitter;
 
+    if (underLodge(rootXZ)) return;
+
     // Cheap tests first, with room for the bumps, which can still move the root.
     vec3 root = vec3(rootXZ.x, groundHeight(rootXZ), rootXZ.y);
     if (outsideFrustum(root + vec3(0.0, 0.5 * MAX_HEIGHT, 0.0), MAX_HEIGHT + DETAIL_HEIGHT)) return;

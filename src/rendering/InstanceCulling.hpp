@@ -32,6 +32,19 @@ struct GroundRect {
     glm::vec2 max;
 };
 
+// The last frames' depth, brought back to the CPU to tell what nearer things hide.
+namespace SceneDepth {
+inline constexpr int blockSize = 8;  // scene pixels per texel each way
+
+void init();
+// Takes whatever depth has arrived, without waiting for any; call before the frame's culling.
+void readBack();
+// Sends off the depth drawn so far, then goes back to drawing into sceneFramebuffer.
+void capture(GLuint sceneDepthTexture, GLuint sceneFramebuffer);
+// Whether no more than visibleShare of the sphere shows; false whenever it can't tell.
+bool hides(const InstanceSphere& sphere, float visibleShare = 0.0f);
+}  // namespace SceneDepth
+
 // The tree species whose trunk grid entries index this entity's instances, or null if none.
 entt::entity instanceGridKey(entt::entity entity);
 

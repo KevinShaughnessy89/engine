@@ -1,5 +1,7 @@
 #include "UniformUpdater.hpp"
 
+#include <tracy/Tracy.hpp>
+
 #include "CameraConstants.hpp"
 #include "ShaderProgram.hpp"
 #include "components/environment/SkyState.hpp"
@@ -26,6 +28,7 @@
 namespace UniformUpdater {
 
 glm::mat4 calculateModelMatrix(entt::entity entity) {
+    ZoneScoped;
     if (Registry.all_of<SunState>(entity)) {
         auto& sunState = Registry.get<SunState>(entity);
         auto model = glm::mat4(1.f);
@@ -67,6 +70,7 @@ glm::mat4 calculateModelMatrix(entt::entity entity) {
 }
 
 void updateUniforms(ShaderProgram* shader, entt::entity entity) {
+    ZoneScoped;
     auto uniforms = shader->uniformLocationCache;
     auto& view = Registry.get<ViewState>(CameraController::activeCamera);
     auto& sunState = Registry.get<SunState>(ModelRegistry.getEntity("sun"));
@@ -189,6 +193,7 @@ void updateUniforms(ShaderProgram* shader, entt::entity entity) {
 }
 
 void updateTextureUniform(ShaderProgram* shader, entt::entity entity) {
+    ZoneScoped;
     if (shader->uniformLocationCache.contains(toCString(UniformName::IrradianceMap))) {
         glActiveTexture(GL_TEXTURE0 + SceneState::irradianceMapTextureUnit);
         glBindTexture(GL_TEXTURE_CUBE_MAP, SceneState::irradianceMap);
@@ -218,24 +223,30 @@ void updateTextureUniform(ShaderProgram* shader, entt::entity entity) {
 }
 
 void updateNormalMapUniform(ShaderProgram* shader, InstancedMesh& mesh) {
+    ZoneScoped;
     if (!shader->uniformLocationCache.contains(toCString(UniformName::UseNormalMap))) return;
     updateUniform(UniformData(UniformName::UseNormalMap, mesh.hasNormalMap ? 1 : 0), shader);
 }
 
 void updateAlphaMapUniform(ShaderProgram* shader, InstancedMesh& mesh) {
+    ZoneScoped;
     if (!shader->uniformLocationCache.contains(toCString(UniformName::UseAlphaMap))) return;
     updateUniform(UniformData(UniformName::UseAlphaMap, mesh.hasAlphaMap ? 1 : 0), shader);
 }
 
 void updateAlphaCutoutUniform(ShaderProgram* shader, InstancedMesh& mesh) {
+    ZoneScoped;
     if (!shader->uniformLocationCache.contains(toCString(UniformName::IsAlphaCutout))) return;
     updateUniform(UniformData(UniformName::IsAlphaCutout, mesh.isAlphaCutout ? 1 : 0), shader);
 }
 
 void updateLeafThinningUniforms(ShaderProgram* shader, InstancedMesh& mesh, float maxShare) {
+    ZoneScoped;
     if (shader->getUniformLocation("leafCards") < 0) return;
     shader->setInt("leafCards", mesh.leafCards);
     if (mesh.leafCards == 0) return;
+    shader->setVec3("crownCenter", mesh.crownCenter);
+    shader->setVec3("crownRadii", mesh.crownRadii);
     const float minShare = static_cast<float>(InstancedMesh::minLeafCards) / mesh.leafCards;
     shader->setVec2("leafShareRange", glm::vec2(std::min(minShare, maxShare), maxShare));
     shader->setVec2("leafThinning", glm::vec2(TerrainConfig::leafThinningStart,
@@ -244,21 +255,25 @@ void updateLeafThinningUniforms(ShaderProgram* shader, InstancedMesh& mesh, floa
 }
 
 void updateNormalMapUniform(ShaderProgram* shader, Mesh& mesh) {
+    ZoneScoped;
     if (!shader->uniformLocationCache.contains(toCString(UniformName::UseNormalMap))) return;
     updateUniform(UniformData(UniformName::UseNormalMap, mesh.hasNormalMap ? 1 : 0), shader);
 }
 
 void updateSpecularMapUniform(ShaderProgram* shader, Mesh& mesh) {
+    ZoneScoped;
     if (!shader->uniformLocationCache.contains(toCString(UniformName::UseSpecularMap))) return;
     updateUniform(UniformData(UniformName::UseSpecularMap, mesh.hasSpecularMap ? 1 : 0), shader);
 }
 
 void updateEmissiveMapUniform(ShaderProgram* shader, Mesh& mesh) {
+    ZoneScoped;
     if (!shader->uniformLocationCache.contains(toCString(UniformName::UseEmissiveMap))) return;
     updateUniform(UniformData(UniformName::UseEmissiveMap, mesh.hasEmissiveMap ? 1 : 0), shader);
 }
 
 void updateMaterialUniforms(ShaderProgram* shader, Mesh& mesh) {
+    ZoneScoped;
     auto update = [&](UniformName name, auto value) {
         if (shader->uniformLocationCache.contains(toCString(name))) {
             updateUniform(UniformData(name, value), shader);
@@ -273,6 +288,7 @@ void updateMaterialUniforms(ShaderProgram* shader, Mesh& mesh) {
 }
 
 void updateUBO(GLuint ubo, const void* data, size_t size) {
+    ZoneScoped;
     glBindBuffer(GL_UNIFORM_BUFFER, ubo);
     glBufferSubData(GL_UNIFORM_BUFFER, 0, size, data);
     glBindBuffer(GL_UNIFORM_BUFFER, 0);

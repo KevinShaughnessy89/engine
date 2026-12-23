@@ -1,6 +1,8 @@
 #include "rendering/Flames.hpp"
 
 #include <glm/gtc/random.hpp>
+#include <tracy/Tracy.hpp>
+#include <tracy/TracyOpenGL.hpp>
 
 #include "components/physics/PhysicsComponents.hpp"
 #include "components/rendering/ViewState.hpp"
@@ -35,25 +37,29 @@ std::vector<FlameParticle> particles;
 namespace Flames {
 
 void update(float deltaTime) {
+    ZoneScoped;
     const glm::vec3 eye = Registry.get<ViewState>(CameraController::activeCamera).position;
     for (auto entity : Registry.view<Campfire>()) {
         auto& fire = Registry.get<Campfire>(entity);
         const glm::vec3 base = Registry.get<Position>(entity).current;
         if (glm::distance(base, eye) > maxDistance) continue;
 
-        fire.unspawnedFlames += particlesPerSecond * std::min(deltaTime, 0.1f);
+        fire.unspawnedFlames += fire.strength() * particlesPerSecond * std::min(deltaTime, 0.1f);
         for (; fire.unspawnedFlames >= 1.0f; fire.unspawnedFlames -= 1.0f) {
             if (particles.size() >= maxParticles) continue;
-            const glm::vec2 offset = glm::diskRand(0.2f);
+            const float scale = fire.flameScale;
+            const glm::vec2 offset = scale * glm::diskRand(0.2f);
             FlameParticle p;
             p.isEmber = glm::linearRand(0.0f, 1.0f) < emberShare;
-            p.position = base + glm::vec3(offset.x, glm::linearRand(0.08f, 0.2f), offset.y);
+            p.position = base + glm::vec3(offset.x, scale * glm::linearRand(0.08f, 0.2f), offset.y);
             // Drifts toward the middle as it climbs, which draws the fire to a point.
-            p.velocity = glm::vec3(-0.9f * offset.x, glm::linearRand(0.7f, 1.4f), -0.9f * offset.y);
-            if (p.isEmber) p.velocity += glm::sphericalRand(0.5f);
+            p.velocity =
+                glm::vec3(-0.9f * offset.x, scale * glm::linearRand(0.7f, 1.4f), -0.9f * offset.y);
+            if (p.isEmber) p.velocity += scale * glm::sphericalRand(0.5f);
             p.age = 0.0f;
             p.lifetime = p.isEmber ? glm::linearRand(0.8f, 2.0f) : glm::linearRand(0.35f, 0.85f);
-            p.size = p.isEmber ? glm::linearRand(0.008f, 0.018f) : glm::linearRand(0.16f, 0.32f);
+            p.size = p.isEmber ? glm::linearRand(0.008f, 0.018f)
+                               : scale * glm::linearRand(0.16f, 0.32f);
             particles.push_back(p);
         }
     }
@@ -66,7 +72,9 @@ void update(float deltaTime) {
 }
 
 void render() {
+    ZoneScoped;
     if (particles.empty()) return;
+    TracyGpuZone("Flames");
 
     // Never freed: static teardown would run after the GL context is gone.
     static InstancedModel* quad = [] {

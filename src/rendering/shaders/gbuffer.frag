@@ -8,5 +8,5 @@ in vec3 Normal;
 
 void main() {
     gPosition = vec4(FragPos, 1.0);
-    gNormal = vec4(Normal, 1.0);
+    gNormal = vec4(gl_FrontFacing ? Normal : -Normal, 1.0);
 }

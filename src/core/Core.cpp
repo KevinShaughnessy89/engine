@@ -19,6 +19,7 @@
 #include "rendering/ModelLoader.hpp"
 #include "rendering/ResourceManager.hpp"
 #include "rendering/TextureManager.hpp"
+#include "vehicle/VehicleManager.hpp"
 
 CollisionManager& Collision = Core::Collision();
 EnvironmentManager& Environment = Core::Environment();
@@ -36,6 +37,7 @@ TextureManager& Textures = Core::Textures();
 ModuleManager& Modules = Core::Modules();
 EnemyManager& Enemies = Core::Enemies();
 ItemManager& Items = Core::Items();
+VehicleManager& Vehicles = Core::Vehicles();
 CommandBuffer& Commands = Core::Commands();
 TriangleManager& Triangles = Core::Triangles();
 ModelLoader& ModelRegistry = Core::Models();
@@ -134,6 +136,12 @@ EnemyManager& Core::Enemies() {
 ItemManager& Core::Items() {
     static ItemManager instance;
     std::cout << "[Core] ItemManager constructed\n";
+    return instance;
+}
+
+VehicleManager& Core::Vehicles() {
+    static VehicleManager instance;
+    std::cout << "[Core] VehicleManager constructed\n";
     return instance;
 }
 

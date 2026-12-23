@@ -14,7 +14,7 @@ inline float perspectiveFOV = 75.0f;
 inline float screenWidth = static_cast<float>(Config::SCREEN_WIDTH);
 inline float screenHeight = static_cast<float>(Config::SCREEN_HEIGHT);
 // Share of the window's width and height the 3D scene is drawn at, before stretching to fit.
-inline float renderScale = 1.0f;
+inline float renderScale = 0.75f;
 inline int sceneWidth() { return std::max(1, static_cast<int>(screenWidth * renderScale)); }
 inline int sceneHeight() { return std::max(1, static_cast<int>(screenHeight * renderScale)); }
 inline float aspect = 0.0f;

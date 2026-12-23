@@ -1,17 +1,21 @@
-#include "core/PrecompiledHeader.hpp"
 #include "HungerCounter.hpp"
+
+#include <tracy/Tracy.hpp>
 
 #include "character/CharacterController.hpp"
 #include "character/Vitals.hpp"
 #include "core/Core.hpp"
+#include "core/PrecompiledHeader.hpp"
 
 void HungerCounter::update() {
+    ZoneScoped;
     const float margin = 40.0f * uiScale();
     position = glm::vec2(margin + 280.0f * uiScale(),
                          ImGui::GetIO().DisplaySize.y - margin - 28.0f * uiScale());
 }
 
 void HungerCounter::render() {
+    ZoneScoped;
     if (!Vitals::hungerEnabled) return;
 
     const auto& vitals = Registry.get<Vitals>(CharacterController::activeCharacter);

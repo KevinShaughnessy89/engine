@@ -13,6 +13,7 @@
 #include "core/Core.hpp"
 #include "entt-main/src/entt/entt.hpp"
 #include "environment/GridHelper.hpp"
+#include "environment/Lodge.hpp"
 #include "rendering/CameraController.hpp"
 #include "rendering/InstancedModel.hpp"
 #include "rendering/SceneState.hpp"
@@ -201,6 +202,7 @@ void ChunkGenerationPipeline::processAttributeGenerationQueue() {
 void ChunkGenerationPipeline::runPostProcessing() {
     ZoneScoped;
 
+    Lodge::place();
     terrainAssetFactory.generateTreePlacements(chunkCollisionGrid);
 }
 

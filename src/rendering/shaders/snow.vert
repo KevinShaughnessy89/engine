@@ -2,6 +2,7 @@
 
 // Builds each snowflake from its number: a small soft disc that drifts and sways as it falls.
 #include "fallingBox.glsl"
+#include "lodge.glsl"
 #include "spotLights.glsl"
 #include "weather.glsl"
 
@@ -31,7 +32,7 @@ void main() {
 
     float fade = fallingFade(center, isFar);
     vec3 viewCenter = mat3(view) * center;
-    if (fade <= 0.0 || viewCenter.z > 0.0) return;
+    if (fade <= 0.0 || viewCenter.z > 0.0 || underLodge((viewPos + center).xz)) return;
 
     // Never smaller than a pixel, fading instead, so distant flakes don't flicker.
     float size = mix(0.6, 1.4, random.z) * (isFar ? 0.035 : 0.015);

@@ -74,6 +74,8 @@ const std::string Config::gBufferImposterAlphaTestFragmentPath =
     "src/rendering/shaders/gbufferImposterAlphaTest.frag";
 const std::string Config::ssaoVertexPath = "src/rendering/shaders/ssaoPassThrough.vert";
 const std::string Config::ssaoFragmentPath = "src/rendering/shaders/ssao.frag";
+const std::string Config::depthDownsampleFragmentPath =
+    "src/rendering/shaders/depthDownsample.frag";
 const std::string Config::ssaoBlurVertexPath = "src/rendering/shaders/ssaoPassThrough.vert";
 const std::string Config::ssaoBlurFragmentPath = "src/rendering/shaders/ssaoBlur.frag";
 
@@ -85,6 +87,8 @@ const std::string Config::EnvironmentPath = "assets/environment.json";
 const std::string Config::ProjectRootDir = "C:/dev/Projects/engine/";
 const std::string Config::EnemyPath = "assets/enemies.json";
 const std::string Config::ItemPath = "assets/items.json";
+const std::string Config::VehiclePath = "assets/vehicles.json";
+const std::string Config::RecipePath = "assets/recipes.json";
 const std::string Config::ModelsPath = "assets/models.json";
 
 const int Config::SCREEN_WIDTH = 640;

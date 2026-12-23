@@ -1,13 +1,16 @@
-#include "core/PrecompiledHeader.hpp"
 #include "Compass.hpp"
+
+#include <glm/gtc/constants.hpp>
+#include <tracy/Tracy.hpp>
 
 #include "components/rendering/ViewState.hpp"
 #include "core/Core.hpp"
+#include "core/PrecompiledHeader.hpp"
+#include "environment/Lodge.hpp"
 #include "rendering/CameraController.hpp"
 
-#include <glm/gtc/constants.hpp>
-
 void Compass::update() {
+    ZoneScoped;
     const glm::vec3& forward = Registry.get<ViewState>(CameraController::activeCamera).forward;
     radians = std::atan2(forward.x, -forward.z);
 
@@ -18,6 +21,7 @@ void Compass::update() {
 }
 
 void Compass::render() {
+    ZoneScoped;
     ImDrawList* drawList = ImGui::GetBackgroundDrawList();
     const float scale = uiScale();
     const float radius = size.x * 0.5f;
@@ -46,6 +50,23 @@ void Compass::render() {
     for (int i = 0; i < 4; ++i) {
         const glm::vec2 dir = direction(glm::half_pi<float>() * static_cast<float>(i));
         drawText(position + dir * (radius - 24.0f * scale), 20.0f * scale, cardinals[i]);
+    }
+
+    if (Lodge::doorway()) {
+        const glm::vec3& eye = Registry.get<ViewState>(CameraController::activeCamera).position;
+        const glm::vec2 toLodge = Lodge::center - glm::vec2(eye.x, eye.z);
+        const glm::vec2 at = position + direction(std::atan2(toLodge.x, -toLodge.y)) *
+                                            (radius - 43.0f * scale);  // inside the letters
+        const ImU32 amber = IM_COL32(255, 190, 70, 255);
+        const float half = 6.0f * scale;
+        drawList->AddTriangleFilled(ImVec2(at.x, at.y - 1.5f * half),
+                                    ImVec2(at.x + 1.5f * half, at.y),
+                                    ImVec2(at.x - 1.5f * half, at.y), amber);
+        drawList->AddRectFilled(ImVec2(at.x - half, at.y), ImVec2(at.x + half, at.y + 1.3f * half),
+                                amber);
+        const std::string distance = std::to_string(std::lround(glm::length(toLodge))) + " m";
+        drawText(position + glm::vec2(0.0f, radius + 16.0f * scale), 18.0f * scale,
+                 distance.c_str());
     }
 
     // Fixed pointer marking the direction the camera faces.

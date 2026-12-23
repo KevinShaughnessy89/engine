@@ -30,11 +30,21 @@ struct FrustumXZBounds {
     float minX, maxX, minZ, maxZ;
 };
 
+// What the camera can see of the outdoors: all of it, or from in the lodge, what its openings show.
+struct OutdoorView {
+    bool isVisible = true;
+    std::array<glm::vec4, 6> planes{};  // like getFrustrumPlanes(), but no wider than the openings
+    bool isFramed = false;              // whether the openings narrow it
+    glm::ivec4 frame{0};                // around the openings, in scene pixels: x, y, width, height
+};
+
 class Renderer {
    public:
     Renderer() {}
 
     ImageBasedLighting imageBasedLighting;
+
+    inline static OutdoorView outdoors;  // this frame's, for every pass that draws the outdoors
 
     // Sky then sun first: neither writes depth, so everything after draws over them. Grass comes
     // before terrain so the ground behind it is never shaded.
@@ -111,6 +121,7 @@ class Renderer {
     void setWindowWidth(int width) { this->windowWidth = width; };
 
     std::array<glm::vec4, 6> getFrustrumPlanes();
+    void updateOutdoorView();
     std::array<glm::vec3, 8> getFrustumCornersWorldSpace();
     FrustumXZBounds getFrustumXZBounds();
     bool shouldFrustrumCull(const std::array<glm::vec4, 6>& frustumPlanes, const glm::vec3& min,

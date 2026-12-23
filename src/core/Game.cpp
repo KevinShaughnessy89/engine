@@ -34,6 +34,7 @@
 #include "core/SystemUtilities.hpp"
 #include "environment/ChunkManager.hpp"
 #include "environment/EnvironmentManager.hpp"
+#include "environment/Lodge.hpp"
 #include "gui/MainMenu.hpp"
 #include "imgui.h"
 #include "items/Campfire.hpp"
@@ -55,6 +56,7 @@
 #include "rendering/ShapeUpdater.hpp"
 #include "rendering/TextureManager.hpp"
 #include "rendering/sky/SunHelper.hpp"
+#include "vehicle/VehicleManager.hpp"
 
 // Declared by hand to keep windows.h and its macros out of this file.
 extern "C" __declspec(dllimport) void __stdcall DisableProcessWindowsGhosting();
@@ -297,6 +299,12 @@ bool Game::init() {
                                Config::ProjectRootDir + "/" + AssetFilePath::audioFiles +
                                    "dragon-studio-winter-landscape-447500.mp3",
                                /*is3D=*/false, /*isLooping=*/true);
+    AudioController::loadSound("engine",
+                               Config::ProjectRootDir + "/" + AssetFilePath::audioFiles +
+                                   "kimsa-kimsa-big-motorcycle-sound-394700.mp3",
+                               /*is3D=*/false, /*isLooping=*/true);
+    // Past where the engine revs up, between two moments that match closely enough to hide the seam.
+    AudioController::setLoopPoints("engine", 193209, 344206);
     for (const std::string surface : {"grass", "gravel", "puddle", "snow", "water"}) {
         const std::string path = Config::ProjectRootDir + "/" + AssetFilePath::audioFiles +
                                  "footsteps/" + surface;
@@ -317,10 +325,12 @@ bool Game::init() {
         float dt = static_cast<float>(deltaTime) / 1e9;
         // Contacts are solved between the two halves, so a body never moves with a velocity the
         // ground was about to cancel. Otherwise boxes creep down slopes they should hold on.
+        Vehicles.applyForces(dt);
         Physics.integrateVelocities(dt);
         shapeUpdater.update();
         Collision.processCollisions();
         Physics.integratePositions(dt);
+        Vehicles.publish();
     });
 
     // EVENT HANDLING
@@ -330,6 +340,7 @@ bool Game::init() {
     Input.addKeyObserver(&Projectiles);
     Input.addKeyObserver(&Enemies);
     Input.addKeyObserver(&Items);
+    Input.addKeyObserver(&Vehicles);
     Input.addMouseObserver(&Projectiles);
     Input.addMouseObserver(&systemCore->movementController);
     Input.addMouseObserver(&systemCore->weapon);
@@ -373,6 +384,7 @@ bool Game::init() {
     systemCore->weapon.init();
     Enemies.init();
     Items.init();
+    Vehicles.init();
     Light.init();
     RainRenderer::init();  // before Display.init(), which captures the sky using the weather
     mainMenu.renderEntrySplash(0.95f);
@@ -426,6 +438,7 @@ void Game::prewarmComponentStorage() {
     Registry.storage<Vitals>();
     Registry.storage<Campfire>();
     Registry.storage<PointLightSource>();
+    Registry.storage<Vehicle>();
 }
 
 void Game::runMainMenu() {
@@ -459,6 +472,7 @@ void Game::updateWorldState(double deltaTime, double currentTime) {
     {
         ZoneScopedN("updateWorldState: input + camera");
         Input.processContinuousKeyboardInput(deltaTime);
+        Vehicles.update(static_cast<float>(deltaTime));
         if (!io.WantCaptureMouse) {
             CameraController::updateOrientation();
             systemCore->kinematicController.update(deltaTime);
@@ -475,6 +489,7 @@ void Game::updateWorldState(double deltaTime, double currentTime) {
         Chunks.update();
         Enemies.update(static_cast<float>(deltaTime));
         Items.update(static_cast<float>(deltaTime));
+        Lodge::update(static_cast<float>(deltaTime));
         BloodMist::update(static_cast<float>(deltaTime));
         Flames::update(static_cast<float>(deltaTime));
     }
@@ -587,7 +602,10 @@ void Game::run() {
         {
             ZoneScopedN("Game::run: ImGui render");
             ImGui::Render();
-            ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+            {
+                TracyGpuZone("imgui");
+                ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+            }
         }
         {
             ZoneScopedN("Game::run: glfwSwapBuffers");
